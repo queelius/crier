@@ -880,7 +880,7 @@ def publish(file: str, platform_args: tuple[str, ...], profile_name: str | None,
             else:
                 platform_cls = get_platform(platform_name)
                 platform = platform_cls(api_key or "dry-run")
-                max_len = platform.max_content_length
+                max_len = platform.rewrite_max_length(article)
 
                 # Check if auto-rewrite would be triggered
                 if auto_rewrite and llm_provider and max_len and len(article.body) > max_len:

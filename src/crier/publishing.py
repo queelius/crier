@@ -228,7 +228,7 @@ def prepare_request(
             if provider is None:
                 plan.error = "auto_rewrite requested but no LLM is configured or provider available"
                 return plan
-            max_len = plan.adapter.max_content_length
+            max_len = plan.adapter.rewrite_max_length(article)
             if max_len and len(article.body) > max_len:
                 rw = auto_rewrite_for_platform(
                     article,
