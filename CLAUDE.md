@@ -33,7 +33,14 @@ Python >= 3.10 (`tomli` backfills `tomllib` on 3.10). Ruff line length is 100. `
   (adapters)      (SQLite)           (manual and LLM rewrites)
 ```
 
-Supporting modules: `campaign.py` (manifest-driven bulk publish), `reconcile.py` (live vs registry diff), `scheduler.py` (deferred publish), `checker.py` (pre-publish validation: pure `check_article`, I/O `check_file`), `threading.py` (thread splitting and formatting), `feed.py` (RSS/Atom via feedgen), `converters/markdown.py` (front matter parsing; rewrites relative links to absolute using `site_base_url`), `publication_receipts.py` (recovery receipts), `config.py`, `utils.py`. `cli.py` is a single ~5300-line file.
+Supporting modules: `audit.py` (typed content audit matrix and archive policy), `dispatch.py` (failure retry and scheduled execution), `campaign.py` (manifest-driven bulk publish), `reconcile.py` (live vs registry diff), `scheduler.py` (deferred publish storage and claims), `checker.py` (pre-publish validation: pure `check_article`, I/O `check_file`), `threading.py` (thread splitting and formatting), `feed.py` (RSS/Atom via feedgen), `converters/markdown.py` (front matter parsing; rewrites relative links to absolute using `site_base_url`), `publication_receipts.py` (recovery receipts), `config.py`, `utils.py`. `cli.py` is a single ~5200-line file.
+
+### Application workflows
+
+- `audit.audit_content(files, platforms)` returns an `AuditReport` with typed file rows and missing `AuditItem` values; `exclude_archived` owns archive selection policy. These functions never write publication state. Audit items represent new publications; update actions are not produced.
+- `dispatch.retry_publication(FailedPublication, dry_run=False)` checks timestamp-matching receipts before source existence. Its `RetryAttempt` retains the actual `PublishOutcome` or a validation error; dry-run distinguishes `would_record` and `would_retry` without writes. An optional typed `on_retry` callback announces validated work before a fresh remote call.
+- `dispatch.dispatch_due_posts()` claims once and yields a `ScheduledPublication` after each terminal schedule update, retaining the original outcome and thread metadata. Iteration performs writes: exhaust it to complete the claimed batch. Use `scheduler.get_due_posts()` for previews. A remote success remains terminal `published` even if registry recording failed.
+- Services do not import Click, format output, or choose exit codes. CLI selection, JSON field names, Rich rendering and manual/import prompts remain boundary responsibilities. Publishing core still owns every automated publication registry effect.
 
 ### Publishing core (`publishing.py`)
 

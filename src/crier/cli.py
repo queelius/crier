@@ -20,7 +20,6 @@ from .config import (
     get_llm_truncate_fallback,
     get_platform_mode,
     get_profile,
-    get_rewrite_author,
     is_import_mode_key,
     is_llm_configured,
     is_manual_mode_key,
@@ -41,7 +40,6 @@ from .registry import (
     get_article_by_file,
     get_failures,
     get_platform_publications,
-    get_publication_info,
     get_registry_path,
     infer_section,
     is_published,
@@ -2454,6 +2452,8 @@ def audit(path: str | None, platform_filter: tuple[str, ...], profile_name: str 
     """
     import json as json_module
 
+    from .audit import audit_content, exclude_archived
+
     # Batch mode implies --yes, --json, and --only-api
     if batch:
         yes = True
@@ -2523,79 +2523,51 @@ def audit(path: str | None, platform_filter: tuple[str, ...], profile_name: str 
                     f"\n[bold]Retrying {len(failures)} failed publication(s)[/bold]\n"
                 )
 
-            retry_results = []
-            for failure in failures:
-                platform_name = failure["platform"]
-                canonical_url = failure["canonical_url"]
-                source_file = failure.get("source_file")
+            from .dispatch import FailedPublication, retry_publication
 
-                from .publication_receipts import UnreadableReceipt
-                from .publishing import PublishRequest, publish_and_record, recover_unrecorded
-                outcome = None
-                if source_file:
-                    try:
-                        outcome = recover_unrecorded(
-                            PublishRequest(Path(source_file), platform_name),
-                            failed_at=failure.get("error_at"), dry_run=dry_run)
-                    except UnreadableReceipt as exc:
-                        retry_results.append({
-                            "platform": platform_name, "canonical_url": canonical_url,
-                            "success": False, "error": f"Cannot read recovery receipt: {exc}",
-                        })
-                        continue
-                if outcome is None and (not source_file or not Path(source_file).exists()):
-                    retry_results.append({
-                        "platform": platform_name, "canonical_url": canonical_url,
-                        "success": False, "error": "Source file not found",
-                    })
+            def announce_retry(failure: FailedPublication) -> None:
+                console.print(
+                    f"[dim]Retrying {failure.platform}"
+                    f" for {failure.source_file.name}...[/dim]"
+                )
+
+            retry_results = []
+            for record in failures:
+                failure = FailedPublication.from_record(record)
+                attempt = retry_publication(
+                    failure, dry_run=dry_run, on_retry=None if silent else announce_retry,
+                )
+                platform_name = failure.platform
+                result_data = {
+                    "platform": platform_name,
+                    "canonical_url": failure.canonical_url,
+                    "success": attempt.success,
+                }
+                if attempt.problem:
+                    result_data["error"] = attempt.error
+                    retry_results.append(result_data)
                     continue
                 if dry_run:
-                    retry_results.append({
-                        "platform": platform_name, "canonical_url": canonical_url,
-                        "success": True, "action": "would_record" if outcome else "would_retry",
-                    })
+                    result_data["action"] = attempt.preview_action.value
+                    retry_results.append(result_data)
                     continue
 
-                if not silent:
-                    console.print(
-                        f"[dim]Retrying {platform_name}"
-                        f" for {Path(source_file).name}...[/dim]"
-                    )
-
-                if outcome is None:
-                    outcome = publish_and_record(
-                        PublishRequest(Path(source_file), platform_name),
-                        failed_at=failure.get("error_at"),
-                    )
-                result = outcome
-
-                if result.success:
-                    retry_results.append({
-                        "platform": platform_name,
-                        "canonical_url": canonical_url,
-                        "success": True,
-                        "url": result.url,
-                    })
+                outcome = attempt.outcome
+                if attempt.success:
+                    result_data["url"] = outcome.url
                     if not silent:
                         console.print(
                             f"  [green]✓ {platform_name}:"
-                            f" {result.url or 'published'}[/green]"
+                            f" {outcome.url or 'published'}[/green]"
                         )
                 else:
-                    retry_results.append({
-                        "platform": platform_name,
-                        "canonical_url": canonical_url,
-                        "success": False,
-                        "error": result.error,
-                        "remote_published": outcome.remote_success,
-                        "article_id": outcome.article_id,
-                        "url": outcome.url,
-                    })
+                    result_data.update(
+                        error=attempt.error, remote_published=outcome.remote_success,
+                        article_id=outcome.article_id, url=outcome.url,
+                    )
                     if not silent:
-                        console.print(
-                            f"  [red]✗ {platform_name}:"
-                            f" {result.error}[/red]"
-                        )
+                        console.print(f"  [red]✗ {platform_name}: {attempt.error}[/red]")
+                retry_results.append(result_data)
 
             successes = sum(1 for r in retry_results if r["success"])
             fails = len(retry_results) - successes
@@ -2710,19 +2682,9 @@ def audit(path: str | None, platform_filter: tuple[str, ...], profile_name: str 
                 filtered_files.append(f)
         files = filtered_files
 
-    # Apply archived filtering (default: exclude archived)
+    # Archive policy belongs to the audit service.
     if not include_archived:
-        from .registry import is_archived as _is_archived
-        filtered_files = []
-        for f in files:
-            try:
-                article = parse_markdown_file(str(f))
-                if article.canonical_url and _is_archived(article.canonical_url):
-                    continue  # Skip archived
-            except Exception:
-                pass  # Include if we can't check
-            filtered_files.append(f)
-        files = filtered_files
+        files = exclude_archived(files)
 
     if not files:
         if path:
@@ -2756,49 +2718,34 @@ def audit(path: str | None, platform_filter: tuple[str, ...], profile_name: str 
     for platform in check_platforms:
         table.add_column(platform, justify="center")
 
-    uptodate_count = 0
-    missing_items: list[tuple[Path, str, str, str]] = []
+    report = audit_content(files, check_platforms)
+    uptodate_count = report.published_count
+    missing_items = list(report.missing)
 
-    def get_display_path(fp: Path) -> str:
-        """Get a display-friendly path, handling both absolute and relative paths."""
+    for audit_file in report.files:
         try:
-            return str(fp.relative_to(Path.cwd()))
+            display_path = str(audit_file.source_file.relative_to(Path.cwd()))
         except ValueError:
-            return str(fp)
-
-    for file_path in sorted(files):
-        row = [get_display_path(file_path)]
-
-        # Get canonical_url and title from the article
-        try:
-            article = parse_markdown_file(str(file_path))
-            canonical_url = article.canonical_url
-            title = article.title
-        except Exception:
-            canonical_url = None
-            title = file_path.name
-
-        for platform in check_platforms:
-            if not canonical_url:
+            display_path = str(audit_file.source_file)
+        row = [display_path]
+        for platform in report.platforms:
+            if not audit_file.canonical_url:
                 row.append("[dim]-[/dim]")
-            elif is_published(canonical_url, platform):
+            elif platform in audit_file.published_on:
                 row.append("[green]✓[/green]")
-                uptodate_count += 1
             else:
                 row.append("[red]✗[/red]")
-                missing_items.append((file_path, platform, canonical_url, title))
-
         table.add_row(*row)
 
     # JSON output mode for audit
     if json_output and not publish:
         actionable_items_json = []
-        for fp, plat, curl, title in missing_items:
+        for item in missing_items:
             actionable_items_json.append({
-                "file": str(fp),
-                "canonical_url": curl,
-                "platform": plat,
-                "title": title,
+                "file": str(item.source_file),
+                "canonical_url": item.canonical_url,
+                "platform": item.platform,
+                "title": item.title,
                 "status": "missing",
                 "action_needed": "publish",
             })
@@ -2847,9 +2794,7 @@ def audit(path: str | None, platform_filter: tuple[str, ...], profile_name: str 
         console.print("[dim]Use --publish --dry-run to preview what would be published.[/dim]")
         return
 
-    actionable_items: list[tuple[Path, str, str, str, str]] = []
-    for item in missing_items:
-        actionable_items.append((*item, "publish"))
+    actionable_items = list(missing_items)
 
     # Apply sampling if requested
     if sample is not None and len(actionable_items) > sample:
@@ -2866,8 +2811,8 @@ def audit(path: str | None, platform_filter: tuple[str, ...], profile_name: str 
         checked_items = []
         skipped_count = 0
         for item in actionable_items:
-            file_path = item[0]
-            platform = item[1]
+            file_path = item.source_file
+            platform = item.platform
             report = check_file(
                 file_path,
                 platforms=[platform],
@@ -2909,7 +2854,8 @@ def audit(path: str | None, platform_filter: tuple[str, ...], profile_name: str 
         preview_table.add_column("Body", justify="right")
         preview_table.add_column("Notes", style="dim")
 
-        for file_path, platform, canonical_url, title, action in actionable_items:
+        for item in actionable_items:
+            file_path, platform, title = item.source_file, item.platform, item.title
             try:
                 article = parse_markdown_file(str(file_path))
                 body_len = len(article.body)
@@ -2922,10 +2868,7 @@ def audit(path: str | None, platform_filter: tuple[str, ...], profile_name: str 
                 else:
                     notes = ""
 
-                if action == "publish":
-                    action_label = "[green]NEW[/green]"
-                else:
-                    action_label = "[yellow]UPDATE[/yellow]"
+                action_label = "[green]NEW[/green]"
                 preview_table.add_row(
                     action_label,
                     title[:40] + ("..." if len(title) > 40 else ""),
@@ -2935,7 +2878,7 @@ def audit(path: str | None, platform_filter: tuple[str, ...], profile_name: str 
                 )
             except Exception as e:
                 preview_table.add_row(
-                    action.upper(),
+                    "PUBLISH",
                     title[:40],
                     platform,
                     "?",
@@ -2944,13 +2887,12 @@ def audit(path: str | None, platform_filter: tuple[str, ...], profile_name: str 
 
         console.print(preview_table)
 
-        new_count = sum(1 for _, _, _, _, a in actionable_items if a == "publish")
-        update_count = len(actionable_items) - new_count
+        new_count, update_count = len(actionable_items), 0
         console.print(f"\n[bold]Would process:[/bold] {new_count} new, {update_count} updates")
         console.print("\n[dim]Run without --dry-run to actually publish.[/dim]")
         return
 
-    # Publishing mode - handle both missing (new) and dirty (update) items
+    # Publish selected missing items.
     console.print()
 
     if yes:
@@ -2963,14 +2905,13 @@ def audit(path: str | None, platform_filter: tuple[str, ...], profile_name: str 
         choices = [
             questionary.Choice(
                 title=(
-                    f"{title[:40]}{'...' if len(title) > 40 else ''}"
-                    f" → {platform}"
-                    f" [{'NEW' if action == 'publish' else 'UPDATE'}]"
+                    f"{item.title[:40]}{'...' if len(item.title) > 40 else ''}"
+                    f" → {item.platform} [NEW]"
                 ),
-                value=(file_path, platform, canonical_url, title, action),
-                checked=True,  # Default to selected
+                value=item,
+                checked=True,
             )
-            for file_path, platform, canonical_url, title, action in actionable_items
+            for item in actionable_items
         ]
 
         selected_items = questionary.checkbox(
@@ -2986,9 +2927,8 @@ def audit(path: str | None, platform_filter: tuple[str, ...], profile_name: str 
             console.print("[dim]No items selected.[/dim]")
             return
 
-    # Do the publishing/updating
-    new_count = sum(1 for _, _, _, _, action in selected_items if action == "publish")
-    update_count = len(selected_items) - new_count
+    # All actionable audit items are new publications.
+    new_count, update_count = len(selected_items), 0
     if not silent:
         total = len(selected_items)
         console.print(
@@ -3000,7 +2940,8 @@ def audit(path: str | None, platform_filter: tuple[str, ...], profile_name: str 
     fail_count = 0
     publish_results = []  # For JSON output
 
-    for file_path, platform, canonical_url, title, action in selected_items:
+    for item in selected_items:
+        file_path, platform, title = item.source_file, item.platform, item.title
         article = parse_markdown_file(str(file_path))
         api_key = get_api_key(platform)
 
@@ -3018,7 +2959,7 @@ def audit(path: str | None, platform_filter: tuple[str, ...], profile_name: str 
                 "platform": platform,
                 "success": False,
                 "error": "Not configured",
-                "action": action,
+                "action": "publish",
             })
             fail_count += 1
             continue
@@ -3032,110 +2973,35 @@ def audit(path: str | None, platform_filter: tuple[str, ...], profile_name: str 
                 "platform": platform,
                 "success": False,
                 "error": "Missing canonical_url",
-                "action": action,
+                "action": "publish",
             })
             fail_count += 1
             continue
 
         try:
-            if action == "publish":
-                from .publishing import PublishRequest, RewriteOptions, publish_and_record
+            from .publishing import PublishRequest, RewriteOptions, publish_and_record
 
-                if not silent:
-                    console.print(f"[dim]Publishing {title[:30]} → {platform}...[/dim]")
-                outcome = publish_and_record(PublishRequest(
-                    Path(file_path), platform, rewrite=RewriteOptions(
-                        auto=auto_rewrite, provider=llm_provider,
-                        retry_count=auto_rewrite_retry, truncate=auto_rewrite_truncate)),
-                    source_article=article, silent=silent, console=console)
-                result = outcome
-                rewritten = outcome.rewritten
-                rewrite_content = outcome.posted_content
-                action_verb = "Published"
-            else:
-                # Update path: retained for completeness. Current crier never
-                # produces an "update" action here (change-detection was
-                # removed, so actionable items are always "publish"), but the
-                # branch is preserved so behavior does not change if it returns.
-                platform_cls = get_platform(platform)
-                plat = platform_cls(api_key)
-                publish_article = article
-                max_len = platform_cls.max_content_length
-                rewritten = False
-                rewrite_content = None
-
-                if auto_rewrite and llm_provider and max_len and len(article.body) > max_len:
-                    from .rewrite import auto_rewrite_for_platform
-
-                    rw = auto_rewrite_for_platform(
-                        article, platform, max_len, llm_provider,
-                        retry_count=auto_rewrite_retry or 0,
-                        truncate_fallback=bool(auto_rewrite_truncate),
-                        silent=silent, console=console,
-                    )
-                    if rw.success:
-                        publish_article = rw.article
-                        rewritten = True
-                        rewrite_content = rw.rewrite_text
-                    else:
-                        publish_results.append({
-                            "file": str(file_path),
-                            "platform": platform,
-                            "success": False,
-                            "error": rw.error,
-                            "action": action,
-                        })
-                        fail_count += 1
-                        continue
-
-                pub_info = get_publication_info(canonical_url, platform)
-                if not pub_info or not pub_info.get("article_id"):
-                    if not silent:
-                        console.print(
-                            f"[yellow]⚠ {title[:30]} → {platform}:"
-                            f" No article_id in registry,"
-                            f" skipping[/yellow]"
-                        )
-                    publish_results.append({
-                        "file": str(file_path),
-                        "platform": platform,
-                        "success": False,
-                        "error": "No article_id in registry",
-                        "action": action,
-                    })
-                    fail_count += 1
-                    continue
-
-                article_id = pub_info["article_id"]
-                if not silent:
-                    console.print(f"[dim]Updating {title[:30]} → {platform}...[/dim]")
-                result = plat.update(article_id, publish_article)
-                action_verb = "Updated"
+            if not silent:
+                console.print(f"[dim]Publishing {title[:30]} → {platform}...[/dim]")
+            outcome = publish_and_record(PublishRequest(
+                file_path, platform, rewrite=RewriteOptions(
+                    auto=auto_rewrite, provider=llm_provider,
+                    retry_count=auto_rewrite_retry, truncate=auto_rewrite_truncate)),
+                source_article=article, silent=silent, console=console)
+            result = outcome
 
             if result.success:
                 if not silent:
-                    verb = action_verb.lower()
+                    verb = "published"
                     console.print(
                         f"[green]✓ {title[:30]}"
                         f" → {platform} ({verb})[/green]"
-                    )
-                if action != "publish":
-                    record_publication(
-                        canonical_url=article.canonical_url,
-                        platform=platform,
-                        article_id=result.article_id,
-                        url=result.url,
-                        title=article.title,
-                        source_file=str(file_path),
-                        rewritten=rewritten,
-                        rewrite_author=get_rewrite_author() if rewritten else None,
-                        posted_content=rewrite_content if rewritten else None,
                     )
                 publish_results.append({
                     "file": str(file_path),
                     "platform": platform,
                     "success": True,
-                    "action": action,
+                    "action": "publish",
                     "article_id": result.article_id,
                     "url": result.url,
                 })
@@ -3148,10 +3014,10 @@ def audit(path: str | None, platform_filter: tuple[str, ...], profile_name: str 
                     "platform": platform,
                     "success": False,
                     "error": result.error,
-                    "remote_published": outcome.remote_success if action == "publish" else False,
+                    "remote_published": outcome.remote_success,
                     "article_id": result.article_id,
                     "url": result.url,
-                    "action": action,
+                    "action": "publish",
                 })
                 fail_count += 1
 
@@ -3163,7 +3029,7 @@ def audit(path: str | None, platform_filter: tuple[str, ...], profile_name: str 
                 "platform": platform,
                 "success": False,
                 "error": str(e),
-                "action": action,
+                "action": "publish",
             })
             fail_count += 1
 
@@ -4062,7 +3928,8 @@ def schedule_run(dry_run: bool, json_output: bool):
     """
     import json as json_module
 
-    from .scheduler import claim_due_posts, get_due_posts, update_scheduled_post
+    from .scheduler import get_due_posts
+    from .dispatch import dispatch_due_posts
 
     if dry_run:
         # Preview only: no claim, no mutation
@@ -4092,50 +3959,13 @@ def schedule_run(dry_run: bool, json_output: bool):
             print(json_module.dumps(output, indent=2, default=str))
         return
 
-    # Atomically claim due posts so an overlapping runner (hourly cron +
-    # manual invocation) cannot publish the same post twice.
-    due_posts = claim_due_posts()
-
-    if not due_posts:
-        if json_output:
-            print(json_module.dumps({"command": "schedule run", "processed": 0, "results": []}))
-        elif not json_output:
-            console.print("[dim]No posts due.[/dim]")
-        return
-
     results = []
     success_count = 0
     fail_count = 0
 
-    from .publishing import (
-        PublishRequest,
-        RewriteOptions,
-        ThreadOptions,
-        publish_and_record,
-    )
-    from .scheduler import resolve_scheduled_source
-
-    for post in due_posts:
-        outcome = None
-        try:
-            file_path = resolve_scheduled_source(post.file_path)
-            if not file_path.exists():
-                raise RuntimeError("Source file not found")
-            outcome = publish_and_record(PublishRequest(
-                file_path, post.platform, draft=post.draft,
-                rewrite=RewriteOptions(
-                    content=post.rewrite, author=post.rewrite_author,
-                    auto=post.auto_rewrite, retry_count=post.auto_rewrite_retry,
-                    truncate=post.auto_rewrite_truncate,
-                    temperature=post.temperature, model=post.model),
-                thread=ThreadOptions(post.thread, post.thread_style)),
-                silent=json_output, console=console)
-            error = outcome.error
-            success = outcome.success
-            status = "published" if outcome.remote_success else "failed"
-        except Exception as exc:
-            success, status, error = False, "failed", str(exc)
-        update_scheduled_post(post.id, status=status, error=error)
+    for attempt in dispatch_due_posts(silent=json_output, console=console):
+        post, outcome = attempt.post, attempt.outcome
+        success, error = attempt.success, attempt.error
         item = {"id": post.id, "success": success, "platform": post.platform}
         if outcome is not None:
             item["url"] = outcome.url
@@ -4157,16 +3987,23 @@ def schedule_run(dry_run: bool, json_output: bool):
             else:
                 console.print(f"[red]✗[/red] {post.id}: {error}")
 
+    if not results:
+        if json_output:
+            print(json_module.dumps({"command": "schedule run", "processed": 0, "results": []}))
+        else:
+            console.print("[dim]No posts due.[/dim]")
+        return
+
     if json_output:
         output = {
             "command": "schedule run",
-            "processed": len(due_posts),
+            "processed": len(results),
             "results": results,
             "summary": {"succeeded": success_count, "failed": fail_count},
         }
         print(json_module.dumps(output, indent=2, default=str))
     else:
-        console.print(f"\n[bold]Processed {len(due_posts)} scheduled post(s):[/bold]")
+        console.print(f"\n[bold]Processed {len(results)} scheduled post(s):[/bold]")
         console.print(f"  Succeeded: [green]{success_count}[/green]")
         console.print(f"  Failed: [red]{fail_count}[/red]")
 
