@@ -61,6 +61,11 @@ def parse_front_matter(content: str) -> tuple[dict[str, Any], str]:
     return {}, content.strip()
 
 
+def _as_text(value: Any) -> str | None:
+    """YAML reads an unquoted ``title: 1984`` or ``2026-01-02`` as a number or date."""
+    return None if value is None else str(value)
+
+
 def _parse_toml(toml_str: str) -> dict[str, Any]:
     """Parse TOML consistently on every supported Python version."""
     try:
@@ -92,10 +97,12 @@ def parse_markdown_file(
     front_matter, body = parse_front_matter(content)
 
     # Extract common fields from front matter
-    title = front_matter.get("title", path.stem)
-    description = front_matter.get("description")
+    title = _as_text(front_matter.get("title", path.stem))
+    description = _as_text(front_matter.get("description"))
     raw_tags = front_matter.get("tags", [])
     canonical_url = explicit_canonical_url(front_matter)
+    if isinstance(canonical_url, str) and not canonical_url.strip():
+        canonical_url = None
     published = front_matter.get("published", True)
     cover_image = front_matter.get("cover_image") or front_matter.get("image")
 
@@ -135,7 +142,7 @@ def parse_markdown_file(
 
     # Handle tags as list or comma-separated string
     if isinstance(raw_tags, list):
-        tags = raw_tags
+        tags = [str(tag) for tag in raw_tags if tag is not None]
     elif isinstance(raw_tags, str):
         # Split comma-separated tags and strip whitespace
         tags = [t.strip() for t in raw_tags.split(",") if t.strip()]

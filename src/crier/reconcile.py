@@ -80,7 +80,9 @@ def match_live_to_registry(
     if ltitle:
         lslug = make_slug(ltitle)
         for r in registry_rows:
-            if r.get("title") and make_slug(r["title"]) == lslug:
+            if r.get("title") == ltitle or (
+                lslug and r.get("title") and make_slug(r["title"]) == lslug
+            ):
                 return r
 
     return None
@@ -180,17 +182,19 @@ def reconcile_platform(
 
     for r in registry_rows:
         if r["canonical_url"] not in matched_canonicals:
-            bucket = report.gone_from_platform if listing.complete else report.unverified
+            # A post recorded without an id cannot be looked up, so it is never "gone".
+            gone = listing.complete and bool(r.get("platform_id"))
+            bucket = report.gone_from_platform if gone else report.unverified
             bucket.append(
                 ReconcileEntry(
                     platform=platform_name,
-                    bucket="gone_from_platform" if listing.complete else "unverified",
+                    bucket="gone_from_platform" if gone else "unverified",
                     title=r.get("title"), canonical_url=r.get("canonical_url"),
                     live_id=str(r["platform_id"]) if r.get("platform_id") else None,
                     live_url=r.get("platform_url"),
                 )
             )
-            if apply and listing.complete:
+            if apply and gone:
                 record_deletion(r["canonical_url"], platform_name)
 
     return report

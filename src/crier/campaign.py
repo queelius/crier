@@ -30,7 +30,7 @@ from .config import (
 )
 from .converters import parse_markdown_file
 from .platforms import PLATFORMS
-from .registry import is_published
+from .registry import is_file_published, is_published
 from .utils import find_content_files
 
 if TYPE_CHECKING:
@@ -92,7 +92,9 @@ def build_plan(name: str, files: list, platforms: list[str]) -> dict:
             continue
         targets: dict[str, dict] = {}
         for platform in platforms:
-            if is_published(article.canonical_url, platform):
+            if is_published(article.canonical_url, platform) or is_file_published(
+                f, article.title, platform
+            ):
                 continue
             cell: dict = {"status": "pending"}
             if is_short_form_platform(platform):
@@ -227,7 +229,9 @@ def run_campaign(
             # interrupted run, by an out-of-band publish, or by another tool)
             # is skipped here even if the manifest still says pending. This is
             # what makes a run crash-resumable and duplicate-safe.
-            if canonical and is_published(canonical, platform):
+            if (canonical and is_published(canonical, platform)) or (
+                file and is_file_published(file, post.get("title"), platform)
+            ):
                 summary.skipped += 1
                 if apply:
                     cell["status"] = "published"

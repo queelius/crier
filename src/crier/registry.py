@@ -6,6 +6,7 @@ No content hashes — change detection is dropped.
 """
 
 import json
+import logging
 import sqlite3
 from contextlib import closing
 from datetime import datetime, timezone
@@ -14,6 +15,8 @@ from typing import Any
 
 from slugify import slugify
 
+
+logger = logging.getLogger(__name__)
 
 CURRENT_VERSION = 3
 
@@ -119,7 +122,35 @@ def get_connection(db_path: Path | str | None = None) -> sqlite3.Connection:
     _connection.row_factory = sqlite3.Row
     _connection_path = current_path
     _init_db(_connection)
+    _import_yaml_registry(path)
     return _connection
+
+
+def _import_yaml_registry(db_path: Path) -> None:
+    """Bring in the registry that crier 1.x kept in the project, once.
+
+    Without it, everything posted by crier 1.x would look unpublished. Like 1.x,
+    search from the current directory upward; the project's site_root counts too.
+    """
+    from .config import get_site_root
+
+    places = [Path.cwd(), *Path.cwd().parents]
+    if site_root := get_site_root():
+        places.append(site_root)
+    for place in places:
+        yaml_path = place / ".crier" / "registry.yaml"
+        if not yaml_path.is_file():
+            continue
+        try:
+            stats = migrate_yaml_to_sqlite(yaml_path, db_path)
+        except Exception as error:  # noqa: BLE001 — an old file must not block every command
+            logger.warning("Could not import the crier 1.x registry %s: %s", yaml_path, error)
+            continue
+        if stats["articles"]:
+            logger.warning(
+                "Imported %d article(s) from the crier 1.x registry %s. The file is now %s.",
+                stats["articles"], yaml_path, yaml_path.with_suffix(".yaml.bak").name,
+            )
 
 
 def reset_connection() -> None:
@@ -172,6 +203,20 @@ def _init_db(conn: sqlite3.Connection) -> None:
             (CURRENT_VERSION,),
         )
         conn.commit()
+    _repair_missing_ids(conn)
+
+
+def _repair_missing_ids(conn: sqlite3.Connection) -> None:
+    """Mark posts that went out without an id as published.
+
+    A NULL platform_id means that nothing was ever posted, and such a row always
+    carries an error. Earlier versions also stored NULL when a platform accepted
+    a post but returned no id, so those posts looked unpublished.
+    """
+    broken = "platform_id IS NULL AND last_error IS NULL"
+    if conn.execute(f"SELECT 1 FROM publications WHERE {broken} LIMIT 1").fetchone():
+        conn.execute(f"UPDATE publications SET platform_id = '' WHERE {broken}")
+        conn.commit()
 
 
 def init_db(db_path: Path | str | None = None) -> sqlite3.Connection:
@@ -206,6 +251,51 @@ def _ensure_unique_slug(conn: sqlite3.Connection, slug: str) -> str:
     return slug
 
 
+def _find_by_file(
+    conn: sqlite3.Connection, source_file: str | Path, title: str | None = None
+) -> sqlite3.Row | None:
+    """Find the article recorded for a source file.
+
+    Earlier versions stored some paths as they were typed, such as ``index.md``.
+    One that is the tail of this file's full path counts only when the title
+    agrees too, because many files can share a tail.
+    """
+    full = Path(source_file).resolve()
+    for path in (str(full), str(source_file)):
+        row = conn.execute("SELECT * FROM articles WHERE source_file = ?", (path,)).fetchone()
+        if row:
+            return row
+    if not title:
+        return None
+    for row in conn.execute(
+        "SELECT * FROM articles WHERE title = ? AND source_file IS NOT NULL", (str(title),)
+    ):
+        parts = Path(row["source_file"]).parts
+        if not Path(row["source_file"]).is_absolute() and full.parts[-len(parts):] == parts:
+            return row
+    return None
+
+
+def find_tracked_article(
+    canonical_url: str | None, source_file: str | Path, title: str | None
+) -> str | None:
+    """Return the slug of the entry for a content file, or None.
+
+    The address decides. Failing that, an entry with the same file and the same
+    title is the same post: its address may have changed since it was published,
+    for example because ``slug`` was added, or it may never have had one.
+    """
+    conn = get_connection()
+    if canonical_url:
+        row = conn.execute(
+            "SELECT slug FROM articles WHERE canonical_url = ?", (canonical_url,)
+        ).fetchone()
+        if row:
+            return row["slug"]
+    row = _find_by_file(conn, source_file, title)
+    return row["slug"] if row and row["title"] == title else None
+
+
 def get_or_create_slug(
     title: str,
     canonical_url: str | None = None,
@@ -231,15 +321,12 @@ def get_or_create_slug(
 
     # Try source_file lookup
     if source_file:
-        sf = str(source_file)
-        row = conn.execute(
-            "SELECT slug FROM articles WHERE source_file = ?", (sf,)
-        ).fetchone()
+        row = _find_by_file(conn, source_file, title)
         if row:
             return row["slug"]
 
-    # Try exact slug match
-    slug = make_slug(title)
+    # Try exact slug match. A title such as "🎉" has no letters to make a slug from.
+    slug = make_slug(title) or "untitled"
     row = conn.execute(
         "SELECT slug, canonical_url, source_file FROM articles WHERE slug = ?", (slug,)
     ).fetchone()
@@ -255,7 +342,7 @@ def get_or_create_slug(
     conn.execute(
         "INSERT INTO articles (slug, title, canonical_url, source_file, section) "
         "VALUES (?, ?, ?, ?, ?)",
-        (slug, title, canonical_url, str(source_file) if source_file else None, section),
+        (slug, title, canonical_url or None, str(source_file) if source_file else None, section),
     )
     conn.commit()
     return slug
@@ -312,7 +399,7 @@ def infer_section(source_file: str | Path | None) -> str | None:
     Examples:
         "content/post/2026-01-slug/index.md" -> "post"
         "content/papers/my-paper/index.md" -> "papers"
-        "posts/my-post.md" -> "posts"
+        "posts/my-post.md" -> "posts" (an absolute path counts from the current directory)
         "index.md" -> None
         None -> None
     """
@@ -327,6 +414,12 @@ def infer_section(source_file: str | Path | None) -> str | None:
             return parts[content_idx + 1]
     except ValueError:
         pass
+
+    if Path(source_file).is_absolute():
+        try:
+            parts = Path(source_file).relative_to(Path.cwd()).parts
+        except ValueError:
+            return None
 
     if len(parts) > 1:
         return parts[0]
@@ -402,7 +495,10 @@ def record_publication(
     rewrite_author: str | None = None,
     posted_content: str | None = None,
 ) -> None:
-    """Record a successful publication to the registry."""
+    """Record a successful publication to the registry.
+
+    Without an ``article_id`` the post still counts as published.
+    """
     conn = get_connection()
 
     slug = get_or_create_slug(
@@ -430,7 +526,7 @@ def record_publication(
         "posted_content = excluded.posted_content, "
         "is_thread = 0, thread_ids = NULL, thread_urls = NULL, "
         "deleted_at = NULL, last_error = NULL, last_error_at = NULL",
-        (slug, platform, article_id, url, now,
+        (slug, platform, article_id or "", url, now,
          1 if rewritten else 0, rewrite_author, posted_content),
     )
     conn.commit()
@@ -478,7 +574,7 @@ def record_thread_publication(
         "rewritten = excluded.rewritten, rewrite_author = excluded.rewrite_author, "
         "posted_content = excluded.posted_content, "
         "deleted_at = NULL, last_error = NULL, last_error_at = NULL",
-        (slug, platform, root_id, root_url, now,
+        (slug, platform, root_id or "", root_url, now,
          json.dumps(thread_ids), json.dumps(thread_urls) if thread_urls else None,
          1 if rewritten else 0, rewrite_author, posted_content),
     )
@@ -544,7 +640,7 @@ def get_article(canonical_url: str) -> dict[str, Any] | None:
     """Get an article by slug or canonical URL."""
     conn = get_connection()
     slug = _resolve_slug(conn, canonical_url)
-    if not slug:
+    if slug is None:
         return None
     row = conn.execute("SELECT * FROM articles WHERE slug = ?", (slug,)).fetchone()
     if not row:
@@ -570,10 +666,7 @@ def get_article_by_file(file_path: str | Path) -> tuple[str, dict[str, Any]] | N
     Backward compat: returns canonical_url as the key.
     """
     conn = get_connection()
-    row = conn.execute(
-        "SELECT * FROM articles WHERE source_file = ?",
-        (str(file_path),),
-    ).fetchone()
+    row = _find_by_file(conn, file_path)
     if not row:
         return None
 
@@ -682,6 +775,12 @@ def _resolve_slug(conn: sqlite3.Connection, key: str) -> str | None:
     return row["slug"] if row else None
 
 
+def is_file_published(source_file: str | Path, title: str | None, platform: str) -> bool:
+    """Check whether this content file was sent to a platform under any address."""
+    slug = find_tracked_article(None, source_file, title)
+    return slug is not None and is_published(slug, platform)
+
+
 def is_published(canonical_url: str, platform: str) -> bool:
     """Check if an article has been published to a specific platform.
 
@@ -689,7 +788,7 @@ def is_published(canonical_url: str, platform: str) -> bool:
     """
     conn = get_connection()
     slug = _resolve_slug(conn, canonical_url)
-    if not slug:
+    if slug is None:
         return False
     row = conn.execute(
         "SELECT 1 FROM publications "
@@ -707,7 +806,7 @@ def get_publication_id(canonical_url: str, platform: str) -> str | None:
     """
     conn = get_connection()
     slug = _resolve_slug(conn, canonical_url)
-    if not slug:
+    if slug is None:
         return None
     row = conn.execute(
         "SELECT platform_id FROM publications WHERE slug = ? AND platform = ?",
@@ -725,7 +824,7 @@ def get_publication_info(
     """
     conn = get_connection()
     slug = _resolve_slug(conn, canonical_url)
-    if not slug:
+    if slug is None:
         return None
     row = conn.execute(
         "SELECT * FROM publications WHERE slug = ? AND platform = ?",
@@ -755,7 +854,7 @@ def record_deletion(canonical_url: str, platform: str) -> bool:
     """
     conn = get_connection()
     slug = _resolve_slug(conn, canonical_url)
-    if not slug:
+    if slug is None:
         return False
     now = datetime.now(timezone.utc).isoformat()
     result = conn.execute(
@@ -774,7 +873,7 @@ def is_deleted(canonical_url: str, platform: str) -> bool:
     """
     conn = get_connection()
     slug = _resolve_slug(conn, canonical_url)
-    if not slug:
+    if slug is None:
         return False
     row = conn.execute(
         "SELECT deleted_at FROM publications WHERE slug = ? AND platform = ?",
@@ -790,7 +889,7 @@ def remove_article(canonical_url: str) -> bool:
     """
     conn = get_connection()
     slug = _resolve_slug(conn, canonical_url)
-    if not slug:
+    if slug is None:
         return False
     result = conn.execute("DELETE FROM articles WHERE slug = ?", (slug,))
     conn.commit()
@@ -804,7 +903,7 @@ def remove_publication(canonical_url: str, platform: str) -> bool:
     """
     conn = get_connection()
     slug = _resolve_slug(conn, canonical_url)
-    if not slug:
+    if slug is None:
         return False
     result = conn.execute(
         "DELETE FROM publications WHERE slug = ? AND platform = ?",
@@ -821,7 +920,7 @@ def set_archived(canonical_url: str, archived: bool = True) -> bool:
     """
     conn = get_connection()
     slug = _resolve_slug(conn, canonical_url)
-    if not slug:
+    if slug is None:
         return False
     now = datetime.now(timezone.utc).isoformat() if archived else None
     conn.execute("UPDATE articles SET archived_at = ? WHERE slug = ?", (now, slug))
@@ -836,7 +935,7 @@ def is_archived(canonical_url: str) -> bool:
     """
     conn = get_connection()
     slug = _resolve_slug(conn, canonical_url)
-    if not slug:
+    if slug is None:
         return False
     row = conn.execute(
         "SELECT archived_at FROM articles WHERE slug = ?", (slug,)
@@ -862,7 +961,7 @@ def save_stats(
     """
     conn = get_connection()
     slug = _resolve_slug(conn, canonical_url)
-    if not slug:
+    if slug is None:
         return False
 
     # Check publication exists (FK constraint)
@@ -894,7 +993,7 @@ def get_cached_stats(canonical_url: str, platform: str) -> dict[str, Any] | None
     """
     conn = get_connection()
     slug = _resolve_slug(conn, canonical_url)
-    if not slug:
+    if slug is None:
         return None
 
     row = conn.execute(
@@ -933,7 +1032,7 @@ def is_thread(canonical_url: str, platform: str) -> bool:
     """
     conn = get_connection()
     slug = _resolve_slug(conn, canonical_url)
-    if not slug:
+    if slug is None:
         return False
     row = conn.execute(
         "SELECT is_thread FROM publications WHERE slug = ? AND platform = ?",
@@ -949,7 +1048,7 @@ def get_thread_ids(canonical_url: str, platform: str) -> list[str] | None:
     """
     conn = get_connection()
     slug = _resolve_slug(conn, canonical_url)
-    if not slug:
+    if slug is None:
         return None
     row = conn.execute(
         "SELECT thread_ids FROM publications WHERE slug = ? AND platform = ?",
@@ -1010,8 +1109,15 @@ def migrate_yaml_to_sqlite(yaml_path: Path, db_path: Path | None = None) -> dict
             stats["skipped"] += 1
             continue
 
-        slug = make_slug(title)
-        slug = _ensure_unique_slug(conn, slug)
+        title = str(title)
+        # Newer versions may have recorded the same article already.
+        existing = conn.execute(
+            "SELECT slug FROM articles WHERE canonical_url = ?", (canonical_url,)
+        ).fetchone()
+        slug = (
+            existing["slug"] if existing
+            else _ensure_unique_slug(conn, make_slug(title) or "untitled")
+        )
 
         conn.execute(
             "INSERT OR IGNORE INTO articles (slug, title, canonical_url, source_file, section) "
@@ -1070,6 +1176,8 @@ def migrate_yaml_to_sqlite(yaml_path: Path, db_path: Path | None = None) -> dict
             stats["publications"] += 1
 
     conn.commit()
+    _repair_missing_ids(conn)
+    conn.close()
 
     # Rename old YAML file
     backup_path = yaml_path.with_suffix(".yaml.bak")

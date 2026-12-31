@@ -289,7 +289,8 @@ def crier_article(key: str) -> dict:
 
     article = get_article(key)
     if not article:
-        result = get_article_by_file(key)
+        resolved = _resolve_file(key)
+        result = get_article_by_file(key) or (resolved and get_article_by_file(resolved))
         if result:
             _, article = result
 
@@ -671,7 +672,7 @@ def crier_publish(
     except UnreadableReceipt as exc:
         return _receipt_error(exc)
 
-    from .registry import is_published
+    from .registry import is_file_published, is_published
     canonical = article.canonical_url
     preview = {
         "file": str(resolved),
@@ -680,7 +681,8 @@ def crier_publish(
         "canonical_url": canonical,
         "is_rewrite": is_rewritten,
         "body_length": len(article.body) if article.body else 0,
-        "already_published": is_published(canonical, platform) if canonical else False,
+        "already_published": bool(canonical and is_published(canonical, platform))
+        or is_file_published(resolved, article.title, platform),
         "unrecorded_publication": (
             {"article_id": unrecorded.article_id, "url": unrecorded.url} if unrecorded else None
         ),
@@ -782,7 +784,7 @@ def _resolve_delete_targets(
     # _article_row_to_dict surfaces all publication rows; we only want real
     # publications. See the failure-row convention in CLAUDE.md.
     def _is_real_publication(data: dict) -> bool:
-        return "deleted_at" not in data and bool(data.get("id"))
+        return "deleted_at" not in data and data.get("id") is not None
 
     if delete_all:
         targets = [
@@ -795,7 +797,7 @@ def _resolve_delete_targets(
 
     # Single platform path; caller ensured platform is set.
     pdata = article.get("platforms", {}).get(platform)
-    if not pdata or not pdata.get("id"):
+    if not pdata or pdata.get("id") is None:
         return [], f"'{article['title']}' not published to {platform}"
     if "deleted_at" in pdata:
         return [], f"'{article['title']}' on {platform} is already deleted"
