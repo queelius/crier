@@ -16,6 +16,7 @@ from .publishing import (
     PublishRequest,
     RewriteOptions,
     ThreadOptions,
+    preview_rewrite,
     publish_and_record,
     recover_unrecorded,
 )
@@ -105,6 +106,36 @@ class ScheduledPublication:
         return self.problem or (self.outcome.error if self.outcome else None)
 
 
+def _scheduled_request(post: ScheduledPost, source: Path) -> PublishRequest:
+    return PublishRequest(
+        source,
+        post.platform,
+        draft=post.draft,
+        rewrite=RewriteOptions(
+            content=post.rewrite,
+            author=post.rewrite_author,
+            auto=post.auto_rewrite,
+            retry_count=post.auto_rewrite_retry,
+            truncate=post.auto_rewrite_truncate,
+            temperature=post.temperature,
+            model=post.model,
+        ),
+        thread=ThreadOptions(post.thread, post.thread_style),
+    )
+
+
+def preview_scheduled_post(post: ScheduledPost) -> str | None:
+    """Why a scheduled post would fail because of its options or its rewrite, or None."""
+    from .scheduler import resolve_scheduled_source
+
+    try:
+        return preview_rewrite(
+            _scheduled_request(post, resolve_scheduled_source(post.file_path))
+        )
+    except Exception as exc:  # noqa: BLE001 — one bad post must not hide the others
+        return str(exc)
+
+
 def dispatch_due_posts(
     *, silent: bool = True, console: Any = None
 ) -> Iterator[ScheduledPublication]:
@@ -124,23 +155,7 @@ def dispatch_due_posts(
             if not source.exists():
                 raise RuntimeError("Source file not found")
             outcome = publish_and_record(
-                PublishRequest(
-                    source,
-                    post.platform,
-                    draft=post.draft,
-                    rewrite=RewriteOptions(
-                        content=post.rewrite,
-                        author=post.rewrite_author,
-                        auto=post.auto_rewrite,
-                        retry_count=post.auto_rewrite_retry,
-                        truncate=post.auto_rewrite_truncate,
-                        temperature=post.temperature,
-                        model=post.model,
-                    ),
-                    thread=ThreadOptions(post.thread, post.thread_style),
-                ),
-                silent=silent,
-                console=console,
+                _scheduled_request(post, source), silent=silent, console=console
             )
         except Exception as exc:
             problem = str(exc)

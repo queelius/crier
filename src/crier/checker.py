@@ -2,13 +2,16 @@
 
 from __future__ import annotations
 
+import logging
 import re
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import date, datetime
 from pathlib import Path
-from typing import Any
+from typing import Any, TypeVar
 
 from .config import (
+    get_check_overrides,
     get_site_base_url,
     is_drop_repeated_title_enabled,
     is_short_form_platform,
@@ -22,6 +25,19 @@ from .converters.markdown import (
     read_source,
 )
 from .platforms.base import Article
+
+logger = logging.getLogger(__name__)
+
+T = TypeVar("T")
+
+
+def _or_nothing(check: Callable[..., T], *args: Any) -> T | None:
+    """Run an advisory check. One that breaks, as on very deep lists, says nothing."""
+    try:
+        return check(*args)
+    except Exception as error:  # noqa: BLE001
+        logger.warning("Skipped a check (%s): %s", check.__name__, error)
+        return None
 
 
 @dataclass
@@ -268,7 +284,8 @@ def check_content(
 
         # other-relative-links: the ones that pattern does not see, in HTML and references
         sev = get_effective_severity("other-relative-links", severity_overrides)
-        others = [url for url in relative_links(body) if not any(url in r for r in reported)]
+        links = _or_nothing(relative_links, body) or []
+        others = [url for url in links if not any(url in r for r in reported)]
         if sev and others:
             results.append(CheckResult(
                 severity=sev,
@@ -347,7 +364,7 @@ def check_platform_specific(
         sev and article
         and not is_drop_repeated_title_enabled()
         and any(not is_short_form_platform(platform) for platform in platforms)
-        and repeats_title(article.body, article.title)
+        and _or_nothing(repeats_title, article.body, article.title)
     ):
         results.append(CheckResult(
             severity=sev,
@@ -512,7 +529,7 @@ def check_file(
     # hugo-permalinks: the setting is on, but Hugo did not give this page's address
     sev = get_effective_severity("hugo-permalinks", severity_overrides)
     if sev and not front_matter.get("canonical_url"):
-        _, problem = hugo_page_url(file_path, get_site_base_url())
+        _, problem = _or_nothing(hugo_page_url, file_path, get_site_base_url()) or (None, None)
         if problem:
             results.append(CheckResult(
                 severity=sev,
@@ -521,6 +538,16 @@ def check_file(
             ))
 
     return CheckReport(file=str(file_path), results=results)
+
+
+def check_before_publish(
+    file_path: str | Path, platforms: list[str] | None = None
+) -> CheckReport:
+    """Check a file with the configured settings. A broken check must not stop a post."""
+    report = _or_nothing(
+        check_file, file_path, platforms, get_check_overrides(), get_site_base_url()
+    )
+    return report or CheckReport(file=str(file_path))
 
 
 _NOTICES = {

@@ -48,7 +48,10 @@ def drop_repeated_title(body: str, title: str | None) -> str:
 
     Everything else stays. A body with nothing else in it also stays.
     """
-    span = _repeated_title_span(body, title) if title else None
+    try:
+        span = _repeated_title_span(body, title) if title else None
+    except RecursionError:  # too deeply nested to parse
+        span = None
     if span is None:
         return body
     before, after = body[: span[0]], body[span[1] :].lstrip("\r\n")

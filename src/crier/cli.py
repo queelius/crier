@@ -631,15 +631,9 @@ def publish(file: str, platform_args: tuple[str, ...], profile_name: str | None,
 
     # Pre-publish validation checks
     if not no_check:
-        from .checker import check_file, publish_notices
-        from .config import get_check_overrides, get_site_base_url
+        from .checker import check_before_publish, publish_notices
 
-        report = check_file(
-            file,
-            platforms=platforms,
-            severity_overrides=get_check_overrides(),
-            site_base_url=get_site_base_url(),
-        )
+        report = check_before_publish(file, platforms)
 
         if strict:
             report = report.with_elevated_warnings()
@@ -2902,23 +2896,14 @@ def audit(path: str | None, platform_filter: tuple[str, ...], profile_name: str 
 
     # Apply check filtering if --check is used with --publish
     if run_checks and publish and actionable_items:
-        from .checker import check_file
-        from .config import get_check_overrides, get_site_base_url
-
-        severity_overrides = get_check_overrides()
-        site_base_url = get_site_base_url()
+        from .checker import check_before_publish
 
         checked_items = []
         skipped_count = 0
         for item in actionable_items:
             file_path = item.source_file
             platform = item.platform
-            report = check_file(
-                file_path,
-                platforms=[platform],
-                severity_overrides=severity_overrides,
-                site_base_url=site_base_url,
-            )
+            report = check_before_publish(file_path, [platform])
             if report.has_errors:
                 skipped_count += 1
                 if not silent:
@@ -3452,8 +3437,7 @@ def _print_schedule_problems(problems: dict[str, str]) -> None:
 
 def _print_publish_notices(items: list[AuditItem]) -> None:
     """Print each pre-publish notice once, with the number of files it concerns."""
-    from .checker import check_file, publish_notices
-    from .config import get_check_overrides, get_site_base_url
+    from .checker import check_before_publish, publish_notices
 
     # Short-form platforms get a rewrite, so the body's links and title do not matter.
     platforms: dict[Path, list[str]] = {}
@@ -3462,8 +3446,7 @@ def _print_publish_notices(items: list[AuditItem]) -> None:
             platforms.setdefault(item.source_file, []).append(item.platform)
     counts: dict[str, int] = {}
     for file_path, targets in platforms.items():
-        report = check_file(file_path, targets, get_check_overrides(), get_site_base_url())
-        for notice in publish_notices(report):
+        for notice in publish_notices(check_before_publish(file_path, targets)):
             counts[notice] = counts.get(notice, 0) + 1
     for notice, count in counts.items():
         console.print(
@@ -4080,22 +4063,13 @@ def schedule_run(dry_run: bool, json_output: bool):
     import json as json_module
 
     from .scheduler import get_due_posts
-    from .dispatch import dispatch_due_posts
+    from .dispatch import dispatch_due_posts, preview_scheduled_post
 
     if dry_run:
         # Preview only: no claim, no mutation
-        from .publishing import PublishRequest, RewriteOptions, ThreadOptions, preview_rewrite
-        from .scheduler import resolve_scheduled_source
-
         due_posts = get_due_posts()
         problems = {
-            post.id: problem
-            for post in due_posts
-            if (problem := preview_rewrite(PublishRequest(
-                resolve_scheduled_source(post.file_path), post.platform,
-                rewrite=RewriteOptions(content=post.rewrite),
-                thread=ThreadOptions(post.thread, post.thread_style),
-            )))
+            post.id: problem for post in due_posts if (problem := preview_scheduled_post(post))
         }
         if not due_posts:
             if json_output:
