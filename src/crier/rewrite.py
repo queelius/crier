@@ -72,6 +72,10 @@ def auto_rewrite_for_platform(
         has_link = article.canonical_url and article.canonical_url in text
         return max_len + (link_room if has_link else 0)
 
+    def cut(text: str) -> str:
+        whole = truncate_at_sentence(text, allowed(text))
+        return whole if len(whole) <= allowed(whole) else truncate_at_sentence(text, max_len)
+
     if not silent and console:
         console.print(
             f"[dim]Content too long for {platform_name} "
@@ -132,7 +136,7 @@ def auto_rewrite_for_platform(
             )
 
         if truncate_fallback:
-            truncated = truncate_at_sentence(final_text, max_len)
+            truncated = cut(final_text)
             pct = len(truncated) * 100 // max_len
             if not silent and console:
                 console.print(

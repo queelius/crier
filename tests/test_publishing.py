@@ -443,10 +443,14 @@ def test_execute_or_recover_without_receipt_publishes(recording_platform, tmp_pa
 def test_every_preview_counts_the_link_of_a_supplied_rewrite(
     excess, tmp_registry, mock_env_api_key
 ):
-    """A rewrite can fit by itself and still be refused once its link is added."""
+    """A rewrite can fit by itself and still be refused once its link is added.
+
+    Previews warn about it. Whether to refuse is up to the adapter, which may add no link.
+    """
     from crier.campaign import run_campaign, save_manifest
     from crier.cli import cli
     from crier.mcp_server import crier_publish
+    from crier.publishing import PublishRequest, RewriteOptions, prepare_request
 
     link = "https://example.com/post/some-article/"
     md = tmp_registry / "post.md"
@@ -460,12 +464,15 @@ def test_every_preview_counts_the_link_of_a_supplied_rewrite(
         "publish", str(md), "--to", "bluesky", "--rewrite", rewrite,
         "--schedule", "tomorrow 9am", "--dry-run", "--no-check", "--json",
     ])
-    refused = {
+    mcp = crier_publish(str(md), "bluesky", dry_run=True, rewrite_content=rewrite)
+    warned = {
         "campaign": bool(run_campaign("c").problems),
         "schedule": "bluesky" in json.loads(scheduled.output).get("problems", {}),
-        "mcp": "error" in crier_publish(str(md), "bluesky", dry_run=True, rewrite_content=rewrite),
+        "mcp": bool(mcp["preview"]["notices"]),
     }
-    assert refused == dict.fromkeys(refused, bool(excess))
+    assert warned == dict.fromkeys(warned, bool(excess))
+    request = PublishRequest(md, "bluesky", rewrite=RewriteOptions(content=rewrite))
+    assert prepare_request(request).error is None
 
 
 @pytest.mark.parametrize(

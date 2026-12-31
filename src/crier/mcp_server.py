@@ -666,14 +666,14 @@ def crier_publish(
     is_rewritten = prepared.rewritten
 
     from .publication_receipts import UnreadableReceipt
-    from .publishing import recover_unrecorded
+    from .publishing import preview_problem, recover_unrecorded
+    problem = preview_problem(prepared)
     try:
         unrecorded = recover_unrecorded(prepared.request, dry_run=True)
     except UnreadableReceipt as exc:
         return _receipt_error(exc)
 
-    from .checker import check_file, publish_notices
-    from .config import get_check_overrides, get_site_base_url
+    from .checker import check_before_publish, publish_notices
     from .registry import find_tracked_article, is_published
     canonical = article.canonical_url
     tracked = find_tracked_article(article, resolved)
@@ -688,9 +688,11 @@ def crier_publish(
         "unrecorded_publication": (
             {"article_id": unrecorded.article_id, "url": unrecorded.url} if unrecorded else None
         ),
-        "notices": [] if is_rewritten else publish_notices(check_file(
-            resolved, [platform], get_check_overrides(), get_site_base_url()
-        )),
+        "notices": (
+            [problem] if problem
+            else [] if is_rewritten
+            else publish_notices(check_before_publish(resolved, [platform]))
+        ),
     }
 
     if dry_run:

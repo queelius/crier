@@ -184,12 +184,25 @@ def rewrite_problem(article: Article, adapter: Platform) -> str | None:
     return f"Rewrite content too long: {detail} (limit: {limit})"
 
 
+def preview_problem(plan: PublishPlan) -> str | None:
+    """Why a prepared request would fail, or None.
+
+    This counts the link that a supplied rewrite gets. Publishing leaves that to the
+    adapter, which knows what it really adds.
+    """
+    rewrite = plan.request.rewrite
+    is_thread = bool(plan.thread_posts and len(plan.thread_posts) > 1)
+    if plan.error or not rewrite.content or rewrite.auto or is_thread:
+        return plan.error
+    return rewrite_problem(plan.article, plan.adapter)
+
+
 def preview_rewrite(request: PublishRequest) -> str | None:
-    """Why a request with a supplied rewrite would fail before posting, or None.
+    """Why a request with a supplied rewrite would fail, or None.
 
     For previews of work that runs later, such as scheduled posts.
     """
-    return prepare_request(request).error if request.rewrite.content else None
+    return preview_problem(prepare_request(request)) if request.rewrite.content else None
 
 
 def prepare_request(
@@ -288,6 +301,18 @@ def prepare_request(
         if not plan.rewritten:
             plan.rewrite_author = None
             plan.article = article_for_platform(plan.article, plan.adapter)
+        if (
+            rewrite.content
+            and not request.thread.enabled
+            and not rewrite.auto
+            and plan.adapter.max_content_length
+            and len(plan.article.body) > plan.adapter.max_content_length
+        ):
+            plan.error = (
+                f"Rewrite content too long: {len(plan.article.body)} chars "
+                f"(limit: {plan.adapter.max_content_length})"
+            )
+            return plan
         if request.thread.enabled:
             from .threading import split_into_thread
 
@@ -297,9 +322,6 @@ def prepare_request(
                 style=request.thread.style.value,
                 max_posts=plan.adapter.thread_max_posts,
             )
-        is_thread = bool(plan.thread_posts and len(plan.thread_posts) > 1)
-        if rewrite.content and not is_thread and not rewrite.auto:
-            plan.error = rewrite_problem(plan.article, plan.adapter)
     except Exception as exc:  # noqa: BLE001 — isolate adapter and recording failures
         plan.error = str(exc)
     return plan

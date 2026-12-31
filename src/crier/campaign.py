@@ -225,6 +225,7 @@ def run_campaign(
         PublishRequest,
         RewriteOptions,
         execute_or_recover,
+        preview_problem,
         preview_rewrite,
         publish_and_record,
     )
@@ -268,7 +269,8 @@ def run_campaign(
                 summary.pending += 1
                 if rewrite and file:
                     problem = (
-                        prepared.plans[index, platform].error if prepared is not None
+                        preview_problem(prepared.plans[index, platform])
+                        if prepared is not None
                         else preview_rewrite(PublishRequest(
                             Path(file), platform, rewrite=RewriteOptions(content=rewrite)))
                     )
