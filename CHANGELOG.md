@@ -13,10 +13,11 @@ Existing settings, commands and files keep working. The two new settings are off
 - Add `hugo_permalinks`, which asks an installed Hugo for page addresses, so `[permalinks]`, languages and other URL settings are respected.
 - Before posting, warn about relative links that will not work because `site_base_url` is not set, and about repeated titles. Each notice names the setting that helps.
 - Use an absolute `url` in the front matter as the page address when it is on your own site. It was appended to `site_base_url`, as in `https://example.com/https://example.com/post/`. For links to other sites, use the file's path.
+- Print titles, addresses and error messages as they are when publishing, auditing, scheduling, running campaigns or deleting. An error message with text such as `[/x]` stopped the command, and in `schedule run` it left the remaining due posts waiting. A title such as `[draft] My post` lost its brackets.
 - Find tracked posts by relative path in `status`, `stats` and `delete`, and allow `delete`, `stats`, `archive` and `unregister` for tracked posts without a canonical URL.
 - Read UTF-8 files with a byte order mark, and read UTF-8 on Windows. Name page bundles by their folder in feeds.
 
-Validation: 1,559 tests passed on Python 3.10, and 1,555 on Python 3.14 with 4 skipped because the Nostr extra does not install there. The unmodified 2.1.1 test suite passed on both. Registries created by 1.0.0, 2.0.2 and 2.1.1 opened without losing rows. Lint and distribution builds passed.
+Validation: 1,567 tests passed on Python 3.10, and 1,563 on Python 3.14 with 4 skipped because the Nostr extra does not install there. The unmodified 2.1.1 test suite passed on both. Registries created by 1.0.0, 2.0.2 and 2.1.1 opened without losing rows. Lint and distribution builds passed.
 
 ## 2.1.1 — 2026-10-25
 

@@ -8,6 +8,7 @@ from typing import Any
 
 import click
 from rich.console import Console
+from rich.markup import escape
 from rich.table import Table
 
 from . import __version__
@@ -71,6 +72,11 @@ from .utils import (
 )
 
 console = Console()
+
+
+def _plain(text: object) -> str:
+    """Escape text that crier did not write. Rich would read its [brackets] as markup."""
+    return escape(str(text))
 
 
 _SEVERITY_LABELS = {
@@ -560,7 +566,7 @@ def publish(file: str, platform_args: tuple[str, ...], profile_name: str | None,
                     "error": f"Unknown profile: {profile_name}",
                 }))
             else:
-                console.print(f"[red]Unknown profile: {profile_name}[/red]")
+                console.print(f"[red]Unknown profile: {_plain(profile_name)}[/red]")
                 console.print(
                     "[dim]Create a profile with:"
                     " crier config profile set <name> <platforms>[/dim]"
@@ -579,7 +585,7 @@ def publish(file: str, platform_args: tuple[str, ...], profile_name: str | None,
             if profile_platforms:
                 platforms.extend(profile_platforms)
                 if not silent:
-                    console.print(f"[dim]Using default profile: {default_profile}[/dim]")
+                    console.print(f"[dim]Using default profile: {_plain(default_profile)}[/dim]")
 
     # Require explicit platform selection
     if not platforms:
@@ -596,7 +602,7 @@ def publish(file: str, platform_args: tuple[str, ...], profile_name: str | None,
                 for pname, plats in list(all_profiles.items())[:5]:  # Show up to 5
                     expanded = get_profile(pname)
                     platforms_str = ", ".join(expanded or plats)
-                    console.print(f"  --profile {pname}  [dim]({platforms_str})[/dim]")
+                    console.print(f"  --profile {_plain(pname)}  [dim]({_plain(platforms_str)})[/dim]")
                 if len(all_profiles) > 5:
                     console.print(f"  [dim]... and {len(all_profiles) - 5} more[/dim]")
                 console.print()
@@ -652,7 +658,7 @@ def publish(file: str, platform_args: tuple[str, ...], profile_name: str | None,
                     console.print("\n[red]Pre-publish check failed:[/red]")
                     for r in report.results:
                         label = _severity_label(r.severity)
-                        console.print(f"  {label} {r.check_name}: {r.message}")
+                        console.print(f"  {label} {r.check_name}: {_plain(r.message)}")
                     console.print("\n[dim]Use --no-check to skip validation.[/dim]")
                 raise SystemExit(1)
 
@@ -668,7 +674,7 @@ def publish(file: str, platform_args: tuple[str, ...], profile_name: str | None,
                 console.print(f"[dim]Pre-publish check: {', '.join(parts)}. Continuing...[/dim]")
                 if not (rewrite_content or rewrite_file):
                     for notice in publish_notices(report):
-                        console.print(f"  [yellow]•[/yellow] {notice}")
+                        console.print(f"  [yellow]•[/yellow] {_plain(notice)}")
 
     # Materialize --rewrite-file into rewrite_content before any branch
     # consumes it. The scheduling branch below returns early, so reading
@@ -688,7 +694,7 @@ def publish(file: str, platform_args: tuple[str, ...], profile_name: str | None,
                     "error": f"Could not parse schedule time: {schedule_time}",
                 }))
             else:
-                console.print(f"[red]Could not parse schedule time: {schedule_time}[/red]")
+                console.print(f"[red]Could not parse schedule time: {_plain(schedule_time)}[/red]")
                 console.print()
                 console.print("Examples:")
                 console.print("  --schedule '2025-01-24 09:00'")
@@ -732,7 +738,7 @@ def publish(file: str, platform_args: tuple[str, ...], profile_name: str | None,
             else:
                 console.print(f"[bold]Dry Run[/bold] - would schedule for {time_str}")
                 for platform_name in platforms:
-                    console.print(f"  • {platform_name}")
+                    console.print(f"  • {_plain(platform_name)}")
                 if rewrite_content:
                     console.print(f"  [dim]rewrite: {len(rewrite_content)} chars[/dim]")
                 _print_schedule_problems(problems)
@@ -774,7 +780,7 @@ def publish(file: str, platform_args: tuple[str, ...], profile_name: str | None,
             time_str = local_time.strftime('%Y-%m-%d %H:%M %Z')
             console.print(f"[green]✓ Scheduled for {time_str}[/green]")
             for post in scheduled_posts:
-                console.print(f"  • {post.platform}: {post.id}")
+                console.print(f"  • {_plain(post.platform)}: {post.id}")
             _print_schedule_problems(problems)
             console.print()
             console.print("[dim]Run 'crier schedule list' to view scheduled posts.[/dim]")
@@ -866,11 +872,19 @@ def publish(file: str, platform_args: tuple[str, ...], profile_name: str | None,
         info_table.add_column("Field", style="cyan")
         info_table.add_column("Value")
 
-        info_table.add_row("File", file)
-        info_table.add_row("Title", article.title)
-        info_table.add_row("Description", article.description or "[dim]not set[/dim]")
-        info_table.add_row("Tags", ", ".join(article.tags) if article.tags else "[dim]none[/dim]")
-        info_table.add_row("Canonical URL", article.canonical_url or "[dim]not set[/dim]")
+        info_table.add_row("File", _plain(file))
+        info_table.add_row("Title", _plain(article.title))
+        info_table.add_row(
+            "Description",
+            _plain(article.description) if article.description else "[dim]not set[/dim]",
+        )
+        info_table.add_row(
+            "Tags", _plain(", ".join(article.tags)) if article.tags else "[dim]none[/dim]"
+        )
+        info_table.add_row(
+            "Canonical URL",
+            _plain(article.canonical_url) if article.canonical_url else "[dim]not set[/dim]",
+        )
         info_table.add_row("Status", "Draft" if not article.published else "Published")
         info_table.add_row("Body", f"{len(article.body)} characters")
 
@@ -896,13 +910,13 @@ def publish(file: str, platform_args: tuple[str, ...], profile_name: str | None,
                     if api_url:
                         notes = f"Get key: {api_url}"
                 platform_table.add_row(
-                    platform_name,
+                    _plain(platform_name),
                     "[red]✗ Not configured[/red]",
-                    notes
+                    _plain(notes)
                 )
             elif platform_name not in PLATFORMS:
                 platform_table.add_row(
-                    platform_name,
+                    _plain(platform_name),
                     "[red]✗ Unknown[/red]",
                     "Platform not found"
                 )
@@ -980,7 +994,7 @@ def publish(file: str, platform_args: tuple[str, ...], profile_name: str | None,
             console.print("[bold]Auto-Rewrite Previews[/bold]")
             for platform_name, preview in rewrite_previews.items():
                 if "error" in preview:
-                    console.print(f"\n[red]✗ {platform_name}: {preview['error']}[/red]")
+                    console.print(f"\n[red]✗ {platform_name}: {_plain(preview['error'])}[/red]")
                 else:
                     pct = preview['length'] * 100 // preview['max']
                     if preview["fits"]:
@@ -994,7 +1008,7 @@ def publish(file: str, platform_args: tuple[str, ...], profile_name: str | None,
                         f" ({length}/{max_len} chars, {pct}%)"
                         f" {status}"
                     )
-                    console.print(Panel(preview["text"], border_style="dim"))
+                    console.print(Panel(_plain(preview["text"]), border_style="dim"))
 
         return
 
@@ -1107,7 +1121,7 @@ def publish(file: str, platform_args: tuple[str, ...], profile_name: str | None,
                     publish_and_record,
                 )
                 if not silent:
-                    console.print(f"[dim]Publishing to {platform_name}...[/dim]")
+                    console.print(f"[dim]Publishing to {_plain(platform_name)}...[/dim]")
                 result = publish_and_record(PublishRequest(
                     Path(file), platform_name, draft=draft,
                     rewrite=RewriteOptions(
@@ -1126,15 +1140,15 @@ def publish(file: str, platform_args: tuple[str, ...], profile_name: str | None,
                 # Import mode: show URL to import from
                 if getattr(result, 'is_import_mode', False):
                     console.print(Panel(
-                        f"[bold]Import from:[/bold] {result.canonical_url}",
+                        f"[bold]Import from:[/bold] {_plain(result.canonical_url)}",
                         title=f"[bold]Import to {platform_name}[/bold]",
                     ))
-                    console.print(f"Go to: {result.import_url}")
+                    console.print(f"Go to: {_plain(result.import_url)}")
                     target_url = result.import_url
                 else:
                     # Manual mode: show content to copy
                     console.print(Panel(
-                        result.manual_content,
+                        _plain(result.manual_content),
                         title=f"[bold]Copy this to {platform_name}[/bold]",
                         subtitle=f"{len(result.manual_content)} characters",
                     ))
@@ -1149,7 +1163,7 @@ def publish(file: str, platform_args: tuple[str, ...], profile_name: str | None,
                             " (install xclip/xsel on Linux)[/yellow]"
                         )
 
-                    console.print(f"Compose at: {result.compose_url}")
+                    console.print(f"Compose at: {_plain(result.compose_url)}")
                     target_url = result.compose_url
 
                 # Open browser unless --no-browser or --yes (Claude will tell user)
@@ -1307,7 +1321,7 @@ def publish(file: str, platform_args: tuple[str, ...], profile_name: str | None,
 
     # Display results table (non-JSON mode)
     console.print()
-    table = Table(title=f"Publishing Results: {article.title}")
+    table = Table(title=f"Publishing Results: {_plain(article.title)}")
     table.add_column("Platform", style="cyan")
     table.add_column("Status")
     table.add_column("URL / Error")
@@ -1315,12 +1329,12 @@ def publish(file: str, platform_args: tuple[str, ...], profile_name: str | None,
     for r in results:
         if r["success"]:
             status = "[green]✓ Published[/green]"
-            detail = r["url"] or "[dim]no url[/dim]"
+            detail = _plain(r["url"]) if r["url"] else "[dim]no url[/dim]"
         else:
             status = "[red]✗ Failed[/red]"
-            detail = f"[red]{r['error']}[/red]"
+            detail = f"[red]{_plain(r['error'])}[/red]"
 
-        table.add_row(r["platform"], status, detail)
+        table.add_row(_plain(r["platform"]), status, detail)
 
     console.print(table)
 
@@ -2580,9 +2594,9 @@ def audit(path: str | None, platform_filter: tuple[str, ...], profile_name: str 
                     if error_at:
                         error_at = error_at[:19].replace("T", " ")
                     table.add_row(
-                        str(title)[:40],
-                        f["platform"],
-                        str(f["error"])[:60],
+                        _plain(str(title)[:40]),
+                        _plain(f["platform"]),
+                        _plain(str(f["error"])[:60]),
                         error_at,
                     )
 
@@ -2606,8 +2620,8 @@ def audit(path: str | None, platform_filter: tuple[str, ...], profile_name: str 
 
             def announce_retry(failure: FailedPublication) -> None:
                 console.print(
-                    f"[dim]Retrying {failure.platform}"
-                    f" for {failure.source_file.name}...[/dim]"
+                    f"[dim]Retrying {_plain(failure.platform)}"
+                    f" for {_plain(failure.source_file.name)}...[/dim]"
                 )
 
             retry_results = []
@@ -2636,8 +2650,8 @@ def audit(path: str | None, platform_filter: tuple[str, ...], profile_name: str 
                     result_data["url"] = outcome.url
                     if not silent:
                         console.print(
-                            f"  [green]✓ {platform_name}:"
-                            f" {outcome.url or 'published'}[/green]"
+                            f"  [green]✓ {_plain(platform_name)}:"
+                            f" {_plain(outcome.url or 'published')}[/green]"
                         )
                 else:
                     result_data.update(
@@ -2645,7 +2659,9 @@ def audit(path: str | None, platform_filter: tuple[str, ...], profile_name: str 
                         article_id=outcome.article_id, url=outcome.url,
                     )
                     if not silent:
-                        console.print(f"  [red]✗ {platform_name}: {attempt.error}[/red]")
+                        console.print(
+                            f"  [red]✗ {_plain(platform_name)}: {_plain(attempt.error)}[/red]"
+                        )
                 retry_results.append(result_data)
 
             successes = sum(1 for r in retry_results if r["success"])
@@ -2715,7 +2731,7 @@ def audit(path: str | None, platform_filter: tuple[str, ...], profile_name: str 
                     "error": f"Unknown profile: {profile_name}",
                 }))
             else:
-                console.print(f"[red]Unknown profile: {profile_name}[/red]")
+                console.print(f"[red]Unknown profile: {_plain(profile_name)}[/red]")
             raise SystemExit(1)
         check_platforms.extend(profile_platforms)
 
@@ -2767,7 +2783,7 @@ def audit(path: str | None, platform_filter: tuple[str, ...], profile_name: str 
 
     if not files:
         if path:
-            console.print(f"[yellow]No content files found in {path}[/yellow]")
+            console.print(f"[yellow]No content files found in {_plain(path)}[/yellow]")
         else:
             content_paths = get_content_paths()
             if not content_paths:
@@ -2777,7 +2793,7 @@ def audit(path: str | None, platform_filter: tuple[str, ...], profile_name: str 
                 paths_str = ', '.join(content_paths)
                 console.print(
                     f"[yellow]No content files found in"
-                    f" configured paths: {paths_str}[/yellow]"
+                    f" configured paths: {_plain(paths_str)}[/yellow]"
                 )
         return
 
@@ -2795,7 +2811,7 @@ def audit(path: str | None, platform_filter: tuple[str, ...], profile_name: str 
     table.add_column("File", style="cyan")
 
     for platform in check_platforms:
-        table.add_column(platform, justify="center")
+        table.add_column(_plain(platform), justify="center")
 
     report = audit_content(files, check_platforms)
     uptodate_count = report.published_count
@@ -2806,7 +2822,7 @@ def audit(path: str | None, platform_filter: tuple[str, ...], profile_name: str 
             display_path = str(audit_file.source_file.relative_to(Path.cwd()))
         except ValueError:
             display_path = str(audit_file.source_file)
-        row = [display_path]
+        row = [_plain(display_path)]
         for platform in report.platforms:
             if platform in audit_file.published_on:
                 row.append("[green]✓[/green]")
@@ -2903,8 +2919,8 @@ def audit(path: str | None, platform_filter: tuple[str, ...], profile_name: str 
                 if not silent:
                     error_msgs = [r.message for r in report.results if r.severity == "error"]
                     console.print(
-                        f"  [yellow]Skipping {file_path.name}"
-                        f" → {platform}: {error_msgs[0]}[/yellow]"
+                        f"  [yellow]Skipping {_plain(file_path.name)}"
+                        f" → {_plain(platform)}: {_plain(error_msgs[0])}[/yellow]"
                     )
             else:
                 checked_items.append(item)
@@ -2953,7 +2969,7 @@ def audit(path: str | None, platform_filter: tuple[str, ...], profile_name: str 
                 action_label = "[green]NEW[/green]"
                 preview_table.add_row(
                     action_label,
-                    title[:40] + ("..." if len(title) > 40 else ""),
+                    _plain(title[:40]) + ("..." if len(title) > 40 else ""),
                     platform,
                     f"{body_len:,}",
                     notes,
@@ -2961,10 +2977,10 @@ def audit(path: str | None, platform_filter: tuple[str, ...], profile_name: str 
             except Exception as e:
                 preview_table.add_row(
                     "PUBLISH",
-                    title[:40],
-                    platform,
+                    _plain(title[:40]),
+                    _plain(platform),
                     "?",
-                    f"[red]Error: {e}[/red]",
+                    f"[red]Error: {_plain(e)}[/red]",
                 )
 
         console.print(preview_table)
@@ -3023,7 +3039,8 @@ def audit(path: str | None, platform_filter: tuple[str, ...], profile_name: str 
     publish_results = []  # For JSON output
 
     for item in selected_items:
-        file_path, platform, title = item.source_file, item.platform, item.title
+        file_path, platform = item.source_file, item.platform
+        label = f"{_plain(item.title[:30])} → {_plain(platform)}"
         article = parse_markdown_file(str(file_path))
         api_key = get_api_key(platform)
 
@@ -3034,8 +3051,8 @@ def audit(path: str | None, platform_filter: tuple[str, ...], profile_name: str 
                     api_url = getattr(PLATFORMS[platform], 'api_key_url', None)
                     if api_url:
                         hint = f"Get key: {api_url}"
-                console.print(f"[red]✗ {title[:30]} → {platform}: Not configured[/red]")
-                console.print(f"  [dim]{hint}[/dim]")
+                console.print(f"[red]✗ {label}: Not configured[/red]")
+                console.print(f"  [dim]{_plain(hint)}[/dim]")
             publish_results.append({
                 "file": str(file_path),
                 "platform": platform,
@@ -3048,7 +3065,9 @@ def audit(path: str | None, platform_filter: tuple[str, ...], profile_name: str 
 
         if not article.canonical_url:
             if not silent:
-                console.print(f"[yellow]⚠ {title[:30]}: Missing canonical_url[/yellow]")
+                console.print(
+                    f"[yellow]⚠ {_plain(item.title[:30])}: Missing canonical_url[/yellow]"
+                )
                 console.print("  [dim]Add canonical_url to front matter or set site_base_url[/dim]")
             publish_results.append({
                 "file": str(file_path),
@@ -3064,7 +3083,7 @@ def audit(path: str | None, platform_filter: tuple[str, ...], profile_name: str 
             from .publishing import PublishRequest, RewriteOptions, publish_and_record
 
             if not silent:
-                console.print(f"[dim]Publishing {title[:30]} → {platform}...[/dim]")
+                console.print(f"[dim]Publishing {label}...[/dim]")
             outcome = publish_and_record(PublishRequest(
                 file_path, platform, rewrite=RewriteOptions(
                     auto=auto_rewrite, provider=llm_provider,
@@ -3074,11 +3093,7 @@ def audit(path: str | None, platform_filter: tuple[str, ...], profile_name: str 
 
             if result.success:
                 if not silent:
-                    verb = "published"
-                    console.print(
-                        f"[green]✓ {title[:30]}"
-                        f" → {platform} ({verb})[/green]"
-                    )
+                    console.print(f"[green]✓ {label} (published)[/green]")
                 publish_results.append({
                     "file": str(file_path),
                     "platform": platform,
@@ -3090,7 +3105,7 @@ def audit(path: str | None, platform_filter: tuple[str, ...], profile_name: str 
                 success_count += 1
             else:
                 if not silent:
-                    console.print(f"[red]✗ {title[:30]} → {platform}: {result.error}[/red]")
+                    console.print(f"[red]✗ {label}: {_plain(result.error)}[/red]")
                 publish_results.append({
                     "file": str(file_path),
                     "platform": platform,
@@ -3105,7 +3120,7 @@ def audit(path: str | None, platform_filter: tuple[str, ...], profile_name: str 
 
         except Exception as e:
             if not silent:
-                console.print(f"[red]✗ {title[:30]} → {platform}: {e}[/red]")
+                console.print(f"[red]✗ {label}: {_plain(e)}[/red]")
             publish_results.append({
                 "file": str(file_path),
                 "platform": platform,
@@ -3427,7 +3442,7 @@ def check(files: tuple[str, ...], platform_args: tuple[str, ...], check_all: boo
 def _print_schedule_problems(problems: dict[str, str]) -> None:
     """Say now which scheduled rewrites would fail when their time comes."""
     for platform_name, problem in problems.items():
-        console.print(f"  [red]✗ {platform_name} would fail: {problem}[/red]")
+        console.print(f"  [red]✗ {_plain(platform_name)} would fail: {_plain(problem)}[/red]")
 
 
 def _print_publish_notices(items: list[AuditItem]) -> None:
@@ -3446,7 +3461,9 @@ def _print_publish_notices(items: list[AuditItem]) -> None:
         for notice in publish_notices(report):
             counts[notice] = counts.get(notice, 0) + 1
     for notice, count in counts.items():
-        console.print(f"  [yellow]•[/yellow] {notice} ({count} file{'s' if count != 1 else ''})")
+        console.print(
+            f"  [yellow]•[/yellow] {_plain(notice)} ({count} file{'s' if count != 1 else ''})"
+        )
 
 
 def _find_record(file: str) -> tuple[str, dict[str, Any]] | None:
@@ -3937,8 +3954,8 @@ def schedule_list(status: str | None, json_output: bool):
 
         table.add_row(
             post.id,
-            str(Path(post.file_path).name),
-            platform_display,
+            _plain(Path(post.file_path).name),
+            _plain(platform_display),
             time_str,
             status_display,
         )
@@ -3962,7 +3979,7 @@ def schedule_show(post_id: str, json_output: bool):
         if json_output:
             print(json_module.dumps({"success": False, "error": f"Post {post_id} not found"}))
         else:
-            console.print(f"[red]Post {post_id} not found.[/red]")
+            console.print(f"[red]Post {_plain(post_id)} not found.[/red]")
         raise SystemExit(1)
 
     if json_output:
@@ -3977,16 +3994,16 @@ def schedule_show(post_id: str, json_output: bool):
     local_time = post.scheduled_time.astimezone()
 
     table.add_row("ID", post.id)
-    table.add_row("File", post.file_path)
-    table.add_row("Platform", post.profile if post.profile else post.platform)
+    table.add_row("File", _plain(post.file_path))
+    table.add_row("Platform", _plain(post.profile if post.profile else post.platform))
     table.add_row("Scheduled", local_time.strftime("%Y-%m-%d %H:%M %Z"))
     table.add_row("Created", post.created_at.astimezone().strftime("%Y-%m-%d %H:%M %Z"))
     table.add_row("Status", post.status)
     if post.error:
-        table.add_row("Error", f"[red]{post.error}[/red]")
+        table.add_row("Error", f"[red]{_plain(post.error)}[/red]")
     if post.rewrite:
         rewrite_display = post.rewrite[:50] + "..." if len(post.rewrite) > 50 else post.rewrite
-        table.add_row("Rewrite", rewrite_display)
+        table.add_row("Rewrite", _plain(rewrite_display))
     table.add_row("Auto-rewrite", "Yes" if post.auto_rewrite else "No")
 
     console.print(table)
@@ -4010,7 +4027,7 @@ def schedule_cancel(post_id: str, json_output: bool):
         if json_output:
             print(json_module.dumps({"success": False, "error": f"Post {post_id} not found"}))
         else:
-            console.print(f"[red]Post {post_id} not found.[/red]")
+            console.print(f"[red]Post {_plain(post_id)} not found.[/red]")
         raise SystemExit(1)
 
     if post.status != "pending":
@@ -4082,11 +4099,11 @@ def schedule_run(dry_run: bool, json_output: bool):
             console.print("[bold]Dry Run - Due Posts[/bold]\n")
             for post in due_posts:
                 console.print(
-                    f"  • {post.file_path} → {post.platform}"
+                    f"  • {_plain(post.file_path)} → {_plain(post.platform)}"
                     f" (scheduled: {post.scheduled_time})"
                 )
                 if post.id in problems:
-                    console.print(f"    [red]✗ would fail: {problems[post.id]}[/red]")
+                    console.print(f"    [red]✗ would fail: {_plain(problems[post.id])}[/red]")
             console.print(f"\n[dim]{len(due_posts)} post(s) would be published.[/dim]")
         else:
             output = {
@@ -4122,9 +4139,11 @@ def schedule_run(dry_run: bool, json_output: bool):
             fail_count += 1
         if not json_output:
             if success:
-                console.print(f"[green]✓[/green] {post.id}: Published to {post.platform}")
+                console.print(
+                    f"[green]✓[/green] {post.id}: Published to {_plain(post.platform)}"
+                )
             else:
-                console.print(f"[red]✗[/red] {post.id}: {error}")
+                console.print(f"[red]✗[/red] {post.id}: {_plain(error)}")
 
     if not results:
         if json_output:
@@ -4182,7 +4201,7 @@ def campaign_plan(name, path, platform_args, profile_name, json_output):
     if profile_name and not platforms:
         prof = get_profile(profile_name)
         if prof is None:
-            console.print(f"[red]Unknown profile: {profile_name}[/red]")
+            console.print(f"[red]Unknown profile: {_plain(profile_name)}[/red]")
             raise SystemExit(1)
         platforms = prof
 
@@ -4209,17 +4228,17 @@ def campaign_plan(name, path, platform_args, profile_name, json_output):
         return
 
     console.print(
-        f"[green]Planned campaign '{name}'[/green]: "
+        f"[green]Planned campaign '{_plain(name)}'[/green]: "
         f"{n_posts} posts, {n_cells} cells ({n_rewrites} need rewrites)"
     )
-    console.print(f"[dim]Manifest: {path_str}[/dim]")
+    console.print(f"[dim]Manifest: {_plain(path_str)}[/dim]")
     if n_rewrites:
         console.print(
             f"[dim]Fill the empty rewrite fields, then: "
-            f"crier campaign run {name} --apply[/dim]"
+            f"crier campaign run {_plain(name)} --apply[/dim]"
         )
     elif n_cells:
-        console.print(f"[dim]Then: crier campaign run {name} --apply[/dim]")
+        console.print(f"[dim]Then: crier campaign run {_plain(name)} --apply[/dim]")
 
 
 @campaign.command(name="run")
@@ -4249,7 +4268,7 @@ def campaign_run(name, apply_changes, max_cells, json_output):
                 {"command": "campaign run", "error": summary.error}
             ))
         else:
-            console.print(f"[red]{summary.error}[/red]")
+            console.print(f"[red]{_plain(summary.error)}[/red]")
         raise SystemExit(1)
 
     if json_output:
@@ -4266,13 +4285,13 @@ def campaign_run(name, apply_changes, max_cells, json_output):
         }, indent=2))
     elif apply_changes:
         console.print(
-            f"[green]Campaign '{name}': published {summary.published}, "
+            f"[green]Campaign '{_plain(name)}': published {summary.published}, "
             f"failed {summary.failed}, skipped {summary.skipped}, "
             f"needs-rewrite {summary.needs_rewrite}.[/green]"
         )
     else:
         console.print(
-            f"[bold]Dry run '{name}'[/bold]: {summary.pending} would publish, "
+            f"[bold]Dry run '{_plain(name)}'[/bold]: {summary.pending} would publish, "
             f"{summary.needs_rewrite} need rewrites, "
             f"{summary.skipped} already done."
         )
@@ -4282,7 +4301,7 @@ def campaign_run(name, apply_changes, max_cells, json_output):
                 "before --apply.[/yellow]"
             )
         for problem in summary.problems:
-            console.print(f"[red]✗ Would fail: {problem}[/red]")
+            console.print(f"[red]✗ Would fail: {_plain(problem)}[/red]")
         console.print("[dim]Run with --apply to publish.[/dim]")
 
     if summary.failed > 0:
@@ -4388,7 +4407,7 @@ def delete(file: str, platform_args: tuple[str, ...], delete_all: bool,
             console.print("[bold]Dry Run Preview[/bold]")
             console.print("[dim]No changes will be made[/dim]\n")
 
-            table = Table(title=f"Delete: {article.title}")
+            table = Table(title=f"Delete: {_plain(article.title)}")
             table.add_column("Platform", style="cyan")
             table.add_column("Status")
             table.add_column("Article ID")
@@ -4398,19 +4417,21 @@ def delete(file: str, platform_args: tuple[str, ...], delete_all: bool,
                 article_id = pub_data.get("id", "unknown")
 
                 if platform_name not in platforms_data:
-                    table.add_row(platform_name, "[yellow]Not published[/yellow]", "-")
+                    table.add_row(_plain(platform_name), "[yellow]Not published[/yellow]", "-")
                 elif "deleted_at" in pub_data:
-                    table.add_row(platform_name, "[dim]Already deleted[/dim]", str(article_id))
+                    table.add_row(platform_name, "[dim]Already deleted[/dim]", _plain(article_id))
                 else:
                     platform_cls = PLATFORMS.get(platform_name)
                     if platform_cls and not platform_cls.supports_delete:
                         table.add_row(
                             platform_name,
                             "[yellow]API delete not supported[/yellow]",
-                            str(article_id),
+                            _plain(article_id),
                         )
                     else:
-                        table.add_row(platform_name, "[green]Would delete[/green]", str(article_id))
+                        table.add_row(
+                            platform_name, "[green]Would delete[/green]", _plain(article_id)
+                        )
 
             console.print(table)
         else:
@@ -4427,7 +4448,7 @@ def delete(file: str, platform_args: tuple[str, ...], delete_all: bool,
     if not yes and not json_output:
         console.print(f"[bold]Delete from {len(platforms_to_delete)} platform(s):[/bold]")
         for p in platforms_to_delete:
-            console.print(f"  • {p}")
+            console.print(f"  • {_plain(p)}")
         console.print()
 
         import questionary
@@ -4534,7 +4555,7 @@ def delete(file: str, platform_args: tuple[str, ...], delete_all: bool,
                 })
                 fail_count += 1
                 if not json_output:
-                    console.print(f"[red]✗[/red] {platform_name}: {delete_result.error}")
+                    console.print(f"[red]✗[/red] {platform_name}: {_plain(delete_result.error)}")
 
         except Exception as e:
             results.append({
@@ -4544,7 +4565,7 @@ def delete(file: str, platform_args: tuple[str, ...], delete_all: bool,
             })
             fail_count += 1
             if not json_output:
-                console.print(f"[red]✗[/red] {platform_name}: {e}")
+                console.print(f"[red]✗[/red] {platform_name}: {_plain(e)}")
 
     # Output JSON results
     if json_output:

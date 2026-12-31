@@ -277,6 +277,32 @@ def test_schedule_cli_keeps_partial_failure_json_and_exit_code(source, recording
     }
 
 
+def test_schedule_cli_goes_on_after_an_error_with_brackets(
+    source, recording_platform, monkeypatch
+):
+    """Regression: Rich took ``[/x]`` for markup, and the crash left the next post claimed."""
+    from click.testing import CliRunner
+    from crier.cli import cli
+    from crier.scheduler import get_scheduled_post
+
+    publish = recording_platform.publish
+
+    def reject_first(adapter, article):
+        if article.title == "Rejected":
+            raise RuntimeError("bad tag [/x]")
+        return publish(adapter, article)
+
+    monkeypatch.setattr(recording_platform, "publish", reject_first)
+    rejected = source.with_name("rejected.md")
+    rejected.write_text("---\ntitle: Rejected\ncanonical_url: https://site/rejected\n---\nBody.")
+    posts = [schedule(rejected), schedule(source)]
+
+    result = CliRunner().invoke(cli, ["schedule", "run"])
+    assert [get_scheduled_post(post.id).status for post in posts] == ["failed", "published"]
+    assert result.exit_code == 2
+    assert "[/x]" in result.output
+
+
 def test_retry_announces_work_before_remote_write(source, recording_platform, monkeypatch):
     from crier.dispatch import retry_publication
 
