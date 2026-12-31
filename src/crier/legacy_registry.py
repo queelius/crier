@@ -21,6 +21,15 @@ import yaml
 logger = logging.getLogger(__name__)
 
 
+# Created with the first import, so other databases stay as they are.
+_TABLES = (
+    "CREATE TABLE IF NOT EXISTS legacy_files (sha256 TEXT PRIMARY KEY)",
+    "CREATE TABLE IF NOT EXISTS legacy_entries ("
+    "canonical_url TEXT NOT NULL, platform TEXT NOT NULL, "
+    "PRIMARY KEY (canonical_url, platform))",
+)
+
+
 @dataclass(frozen=True)
 class LegacyPublication:
     platform: str
@@ -135,13 +144,15 @@ def _import(conn: sqlite3.Connection, content: bytes) -> int:
     from .registry import _ensure_unique_slug, make_slug
 
     digest = hashlib.sha256(content).hexdigest()
-    if conn.execute("SELECT 1 FROM legacy_files WHERE sha256 = ?", (digest,)).fetchone():
+    if _is_imported(conn, digest):
         return 0
     articles = parse_legacy_registry(content)
 
     added = 0
     with conn:
         conn.execute("BEGIN IMMEDIATE")
+        for table in _TABLES:
+            conn.execute(table)
         for article in articles:
             seen = {row["platform"] for row in conn.execute(
                 "SELECT platform FROM legacy_entries WHERE canonical_url = ?",
@@ -172,6 +183,13 @@ def _import(conn: sqlite3.Connection, content: bytes) -> int:
             )
         conn.execute("INSERT OR IGNORE INTO legacy_files (sha256) VALUES (?)", (digest,))
     return added
+
+
+def _is_imported(conn: sqlite3.Connection, digest: str) -> bool:
+    has_table = conn.execute("SELECT 1 FROM sqlite_master WHERE name = 'legacy_files'").fetchone()
+    return bool(has_table) and conn.execute(
+        "SELECT 1 FROM legacy_files WHERE sha256 = ?", (digest,)
+    ).fetchone() is not None
 
 
 def _add_publication(conn: sqlite3.Connection, slug: str, post: LegacyPublication) -> int:

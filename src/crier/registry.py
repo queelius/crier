@@ -73,14 +73,6 @@ CREATE TABLE IF NOT EXISTS stats (
 CREATE TABLE IF NOT EXISTS schema_version (
     version INTEGER NOT NULL
 );
-
--- What was already taken from the registry files of crier 1.x.
-CREATE TABLE IF NOT EXISTS legacy_files (sha256 TEXT PRIMARY KEY);
-CREATE TABLE IF NOT EXISTS legacy_entries (
-    canonical_url TEXT NOT NULL,
-    platform TEXT NOT NULL,
-    PRIMARY KEY (canonical_url, platform)
-);
 """
 
 
@@ -197,8 +189,11 @@ def _repair_missing_ids(conn: sqlite3.Connection) -> None:
     """
     broken = "platform_id IS NULL AND url != ''"
     if conn.execute(f"SELECT 1 FROM publications WHERE {broken} LIMIT 1").fetchone():
-        conn.execute(f"UPDATE publications SET platform_id = '' WHERE {broken}")
-        conn.commit()
+        try:
+            conn.execute(f"UPDATE publications SET platform_id = '' WHERE {broken}")
+            conn.commit()
+        except sqlite3.OperationalError:  # write-protected or busy; reading still works
+            conn.rollback()
 
 
 def init_db(db_path: Path | str | None = None) -> sqlite3.Connection:
