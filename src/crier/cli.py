@@ -1861,8 +1861,15 @@ def config_set(key: str, value: str):
     \b
     On or off (true/false):
         drop_repeated_title  Drop a first H1 that repeats the title, on long-form platforms
+        hugo_permalinks      Ask an installed Hugo for page addresses (needs site_root)
     """
-    from .config import BOOLEAN_SETTINGS, set_boolean_setting, set_site_base_url
+    from .config import (
+        BOOLEAN_SETTINGS,
+        get_site_base_url,
+        get_site_root,
+        set_boolean_setting,
+        set_site_base_url,
+    )
 
     parts = key.split(".")
 
@@ -1870,6 +1877,11 @@ def config_set(key: str, value: str):
         enabled = click.BOOL.convert(value, None, None)
         set_boolean_setting(key, enabled)
         console.print(f"[green]Set {key}: {str(enabled).lower()}[/green]")
+        if key == "hugo_permalinks" and enabled and not (get_site_root() and get_site_base_url()):
+            console.print(
+                "[yellow]Also set site_root (your Hugo project) and site_base_url"
+                " in the config file.[/yellow]"
+            )
     elif key == "site_base_url":
         set_site_base_url(value)
         console.print(f"[green]Set site_base_url: {value}[/green]")

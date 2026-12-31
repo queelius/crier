@@ -33,7 +33,7 @@ Python >= 3.10 (`tomli` backfills `tomllib` on 3.10). Ruff line length is 100. `
   (adapters)      (SQLite)           (manual and LLM rewrites)
 ```
 
-Supporting modules: `audit.py` (typed content audit matrix and archive policy), `dispatch.py` (failure retry and scheduled execution), `campaign.py` (manifest-driven bulk publish), `reconcile.py` (live vs registry diff), `scheduler.py` (deferred publish storage and claims), `checker.py` (pre-publish validation: pure `check_article`, I/O `check_file`), `threading.py` (thread splitting and formatting), `feed.py` (RSS/Atom via feedgen), `converters/markdown.py` (front matter parsing; rewrites relative links to absolute using `site_base_url`), `publication_receipts.py` (recovery receipts), `config.py`, `utils.py`. `cli.py` is a single ~5200-line file.
+Supporting modules: `audit.py` (typed content audit matrix and archive policy), `dispatch.py` (failure retry and scheduled execution), `campaign.py` (manifest-driven bulk publish), `reconcile.py` (live vs registry diff), `scheduler.py` (deferred publish storage and claims), `checker.py` (pre-publish validation: pure `check_article`, I/O `check_file`), `threading.py` (thread splitting and formatting), `feed.py` (RSS/Atom via feedgen), `converters/markdown.py` (front matter parsing; rewrites relative links to absolute using `site_base_url`), `publication_receipts.py` (recovery receipts), `config.py`, `hugo.py` (opt-in page addresses from `hugo list all`), `utils.py`. `cli.py` is a single ~5200-line file.
 
 ### Application workflows
 
@@ -88,7 +88,7 @@ A post is recognized as sent by `canonical_url`, or else by the same source file
 
 One global file, `~/.config/crier/config.yaml` (override the path with `CRIER_CONFIG`); there is no per-project config and no merge logic. Precedence: config file < environment (`CRIER_<PLATFORM>_API_KEY`, `CRIER_DB`, `OPENAI_API_KEY`, `OPENAI_BASE_URL`) < CLI args. `site_root` locates the content project; `content_paths` resolve against `site_root` (never CWD), while the registry path is global. Profiles can reference other profiles. Schedules live in `<site_root>/.crier/schedule.yaml` and store absolute source paths (legacy relative paths resolve from `site_root`).
 
-`drop_repeated_title` is off by default because it changes what gets posted; keep that rule for new settings.
+`drop_repeated_title` and `hugo_permalinks` are off by default because they change what gets posted; keep that rule for new settings. `hugo.py` runs only the `hugo` found on PATH, and only in the configured `site_root`.
 
 New checks in `checker.py` must have severity `info`: `--strict` turns warnings into errors, so a new warning would block posts that passed before. `publish_notices(report)` picks the findings that are shown before posting.
 

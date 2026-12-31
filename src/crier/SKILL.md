@@ -434,8 +434,9 @@ file_extensions:
   - .md
   - .mdx                # Optional: for MDX content
 
-# Optional, off by default
+# Optional, both off by default
 drop_repeated_title: true     # Long-form posts: drop a first H1 equal to the title
+hugo_permalinks: true         # Ask an installed Hugo for page addresses (needs site_root)
 
 # Defaults
 default_profile: everything   # Used when no --to or --profile specified
@@ -451,8 +452,9 @@ rewrite_author: claude-code   # Default author for Claude-generated rewrites
 | `default_profile` | Profile to use when none specified |
 | `rewrite_author` | Default `--rewrite-author` value |
 | `drop_repeated_title` | Drop a first H1 that repeats the title, on long-form platforms (default: `false`) |
+| `hugo_permalinks` | Ask an installed Hugo for page addresses (default: `false`) |
 
-The last one can also be set with `crier config set drop_repeated_title true`.
+The last two can also be set with `crier config set drop_repeated_title true`.
 
 ## Front Matter Requirements
 

@@ -9,12 +9,14 @@ from pathlib import Path
 from typing import Any
 
 from .config import (
+    get_site_base_url,
     is_drop_repeated_title_enabled,
     is_short_form_platform,
 )
 from .converters._links import relative_links
 from .converters._title import repeats_title
 from .converters.markdown import (
+    hugo_page_url,
     parse_front_matter,
     parse_markdown_file,
     read_source,
@@ -91,6 +93,8 @@ DEFAULT_SEVERITIES: dict[str, str] = {
     "mastodon-length": "warning",
     "devto-canonical": "info",
     "repeated-title": "info",
+    # Site setup checks
+    "hugo-permalinks": "info",
     # External link checks
     "broken-external-link": "warning",
 }
@@ -505,6 +509,17 @@ def check_file(
         front_matter, body, platforms, severity_overrides, site_base_url, check_links, article
     )
 
+    # hugo-permalinks: the setting is on, but Hugo did not give this page's address
+    sev = get_effective_severity("hugo-permalinks", severity_overrides)
+    if sev and not front_matter.get("canonical_url"):
+        _, problem = hugo_page_url(file_path, get_site_base_url())
+        if problem:
+            results.append(CheckResult(
+                severity=sev,
+                check_name="hugo-permalinks",
+                message=f"Address guessed from the file path, not from Hugo: {problem}",
+            ))
+
     return CheckReport(file=str(file_path), results=results)
 
 
@@ -524,6 +539,7 @@ _NOTICES["other-relative-links"] = _NOTICES["broken-relative-links"]
 def publish_notices(report: CheckReport) -> list[str]:
     """What a person should know before posting, each once, naming the setting that helps."""
     notices = (
-        _NOTICES.get(r.check_name) for r in report.results
+        r.message if r.check_name == "hugo-permalinks" else _NOTICES.get(r.check_name)
+        for r in report.results
     )
     return list(dict.fromkeys(notice for notice in notices if notice))

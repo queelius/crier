@@ -205,6 +205,7 @@ profiles:
 | `default_profile` | Default platforms when none specified |
 | `rewrite_author` | Default `--rewrite-author` value |
 | `drop_repeated_title` | `true` removes a first heading that repeats the title, on long-form platforms (default: `false`) |
+| `hugo_permalinks` | `true` asks an installed Hugo for page addresses (default: `false`) |
 
 ### Environment Variables
 
@@ -249,13 +250,27 @@ Your content here...
 Each post links back to its canonical URL. Crier takes it from the first of these:
 
 1. `canonical_url` in the front matter.
-2. `site_base_url` plus the front matter `url`, or the file's path under
+2. Hugo itself, if you turn on `hugo_permalinks` (below).
+3. `site_base_url` plus the front matter `url`, or the file's path under
    `content_paths` with `slug` applied, as Hugo does by default. An absolute `url` on
    your own site is used as is. One on another site is where a link post points, so
    Crier uses the path.
 
 Without `canonical_url` and `site_base_url`, a post goes out with no link back. It is
 still recorded, but `crier audit` cannot publish it.
+
+If your Hugo site uses `[permalinks]`, several languages, or other URL settings, let
+Hugo give the addresses:
+
+```bash
+crier config set hugo_permalinks true   # needs site_root, site_base_url and Hugo
+```
+
+Crier then runs `hugo list all` in `site_root`. If Hugo is not installed or does not
+know a page, Crier says so and falls back to the path.
+
+Turning this on does not make posts look unpublished. A post is also recognized by its
+file and title.
 
 ### Repeated titles
 
@@ -576,6 +591,7 @@ crier check post.md --json
 | `image-alt-text` | info | Image without alt text |
 | `devto-canonical` | info | No canonical URL for dev.to |
 | `repeated-title` | info | The body starts with the title (see `drop_repeated_title`) |
+| `hugo-permalinks` | info | `hugo_permalinks` is on, but Hugo gave no address for the page |
 
 **Publish integration:** Pre-publish checks run automatically before publishing. Use `--no-check` to skip, `--strict` to block on warnings.
 

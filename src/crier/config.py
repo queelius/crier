@@ -342,6 +342,15 @@ def _is_enabled(key: str) -> bool:
     return load_config().get(key) is True
 
 
+def is_hugo_permalinks_enabled() -> bool:
+    """Whether to ask an installed Hugo for each page's address (default: False).
+
+    Configure in ~/.config/crier/config.yaml; ``site_root`` must be the Hugo project:
+        hugo_permalinks: true
+    """
+    return _is_enabled("hugo_permalinks")
+
+
 def is_drop_repeated_title_enabled() -> bool:
     """Whether long-form posts lose a first H1 that repeats the title (default: False).
 
@@ -352,7 +361,7 @@ def is_drop_repeated_title_enabled() -> bool:
 
 
 # Settings that ``crier config set`` accepts as true or false.
-BOOLEAN_SETTINGS = ("drop_repeated_title",)
+BOOLEAN_SETTINGS = ("drop_repeated_title", "hugo_permalinks")
 
 
 def set_boolean_setting(key: str, value: bool) -> None:
@@ -401,7 +410,7 @@ def infer_canonical_url(
     An absolute ``url`` on the site's own host is already the page's address. One
     on another host is where a link post points, so the path decides.
 
-    Site-level ``[permalinks]`` patterns are not modelled.
+    Site-level ``[permalinks]`` patterns are not modelled here; see ``crier.hugo``.
     """
     front_matter = front_matter or {}
     explicit_url = str(front_matter.get("url") or "").strip()

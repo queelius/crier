@@ -11,7 +11,9 @@ from ..config import (
     get_content_paths,
     get_project_root,
     get_site_base_url,
+    get_site_root,
     infer_canonical_url,
+    is_hugo_permalinks_enabled,
 )
 from ._links import resolve_relative_links as resolve_relative_links
 
@@ -76,6 +78,20 @@ def _as_text(value: Any) -> str | None:
     return None if value is None else str(value)
 
 
+def hugo_page_url(path: Path, base_url: str | None) -> tuple[str | None, str | None]:
+    """The page's address from Hugo, or the reason there is none; both None if not asked."""
+    if not is_hugo_permalinks_enabled():
+        return None, None
+    site_root = get_site_root()
+    if not base_url or site_root is None:
+        return None, "site_root and site_base_url must both be set"
+    if not path.resolve().is_relative_to(site_root.resolve()):
+        return None, None
+    from ..hugo import find_page_url
+
+    return find_page_url(path, site_root, base_url)
+
+
 def _parse_toml(toml_str: str) -> dict[str, Any]:
     """Parse TOML consistently on every supported Python version."""
     try:
@@ -93,7 +109,8 @@ def parse_markdown_file(
     """Parse a markdown file into an Article.
 
     Extracts front matter and body content. If canonical_url is not in front matter
-    and site_base_url is configured, infers it from the file path using Hugo
+    and site_base_url is configured, asks Hugo for the page's address when
+    hugo_permalinks is on, and otherwise infers it from the file path using Hugo
     conventions.
 
     Args:
@@ -120,6 +137,9 @@ def parse_markdown_file(
         base_url = get_site_base_url()
     if content_root is not None:
         content_root = Path(content_root)
+
+    if not canonical_url:
+        canonical_url, _ = hugo_page_url(path, base_url)
 
     # Infer canonical_url if not present and we have config
     if not canonical_url:
