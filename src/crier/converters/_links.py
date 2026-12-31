@@ -7,7 +7,7 @@ re-rendered, so code examples and unrelated formatting remain untouched.
 
 from dataclasses import dataclass
 from html import escape, unescape
-from typing import Iterator
+from typing import Callable, Iterator
 from urllib.parse import quote, urljoin, urlsplit
 
 from marko import Markdown, block, inline
@@ -95,25 +95,51 @@ def _html_values(fragment: str) -> Iterator[tuple[int, int, str]]:
             yield start, end, unescape(value.text.decode("utf-8")).strip(" \t\n\r\f")
 
 
+def _is_relative(url: str) -> bool:
+    if not url or url.startswith(("#", "//")):
+        return False
+    try:
+        return not urlsplit(url).scheme
+    except ValueError:
+        # Validation belongs to the checker; don't corrupt an unparseable URL.
+        return False
+
+
+def relative_links(body: str) -> list[str]:
+    """Return the destinations that resolve_relative_links would change, in no set order."""
+    found: list[str] = []
+
+    def collect(url: str) -> str:
+        if _is_relative(url):
+            found.append(url)
+        return url
+
+    _edit_destinations(body, collect)
+    return found
+
+
 def resolve_relative_links(body: str, base_url: str, page_url: str | None = None) -> str:
     """Resolve actual link/image destinations, references, and HTML href/src."""
     if not base_url:
         return body
-    text, positions = _normalize(body)
     base = base_url.rstrip("/") + "/"
-    edits: list[_Edit] = []
 
     def resolve(url: str) -> str:
-        if not url or url.startswith(("#", "//")):
+        if not _is_relative(url):
             return url
         try:
-            if urlsplit(url).scheme:
-                return url
             resolved = urljoin(base if url.startswith("/") else page_url or base, url)
         except ValueError:
-            # Validation belongs to the checker; don't corrupt an unparseable URL.
             return url
         return quote(resolved, safe="/:?#[]@!$&'()*+,;=%~-._")
+
+    return _edit_destinations(body, resolve)
+
+
+def _edit_destinations(body: str, resolve: Callable[[str], str]) -> str:
+    """Pass every URL destination through ``resolve`` and splice in the changed ones."""
+    text, positions = _normalize(body)
+    edits: list[_Edit] = []
 
     markdown = Markdown(extensions=["gfm", MarkoExtension(elements=[LinkRefDef])])
     for element in _walk(markdown.parse(text)):

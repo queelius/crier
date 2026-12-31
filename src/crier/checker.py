@@ -8,7 +8,17 @@ from datetime import date, datetime
 from pathlib import Path
 from typing import Any
 
-from .converters.markdown import parse_front_matter, parse_markdown_file, read_source
+from .config import (
+    is_drop_repeated_title_enabled,
+    is_short_form_platform,
+)
+from .converters._links import relative_links
+from .converters._title import repeats_title
+from .converters.markdown import (
+    parse_front_matter,
+    parse_markdown_file,
+    read_source,
+)
 from .platforms.base import Article
 
 
@@ -74,11 +84,13 @@ DEFAULT_SEVERITIES: dict[str, str] = {
     "empty-body": "error",
     "short-body": "warning",
     "broken-relative-links": "warning",
+    "other-relative-links": "info",
     "image-alt-text": "info",
     # Platform-specific checks
     "bluesky-length": "warning",
     "mastodon-length": "warning",
     "devto-canonical": "info",
+    "repeated-title": "info",
     # External link checks
     "broken-external-link": "warning",
 }
@@ -234,6 +246,7 @@ def check_content(
     # broken-relative-links: relative links without site_base_url
     sev = get_effective_severity("broken-relative-links", severity_overrides)
     if sev and not site_base_url:
+        reported: set[str] = set()
         # Find markdown relative links: [text](/path) or [text](./path) or [text](../path)
         md_link_pattern = r'!?\[[^\]]*\]\(([^)]+)\)'
         for match in re.finditer(md_link_pattern, body):
@@ -241,12 +254,26 @@ def check_content(
             # Check if relative (starts with / or ./ or ../ but not http/https/# etc)
             if url and not url.startswith(("http://", "https://", "//", "#", "mailto:", "tel:", "data:")):
                 line_num = body[:match.start()].count('\n') + 1
+                reported.add(url)
                 results.append(CheckResult(
                     severity=sev,
                     check_name="broken-relative-links",
                     message=f"Relative link '{url}' may not resolve (no site_base_url configured)",
                     line=line_num,
                 ))
+
+        # other-relative-links: the ones that pattern does not see, in HTML and references
+        sev = get_effective_severity("other-relative-links", severity_overrides)
+        others = [url for url in relative_links(body) if not any(url in r for r in reported)]
+        if sev and others:
+            results.append(CheckResult(
+                severity=sev,
+                check_name="other-relative-links",
+                message=(
+                    f"{len(others)} relative link(s) in HTML or reference definitions, "
+                    f"such as '{others[0]}', may not resolve (no site_base_url configured)"
+                ),
+            ))
 
     # image-alt-text: images missing alt text
     sev = get_effective_severity("image-alt-text", severity_overrides)
@@ -309,6 +336,20 @@ def check_platform_specific(
                     message="No canonical_url — Dev.to won't link back to your original post",
                     platform="devto",
                 ))
+
+    # repeated-title: long-form platforms show the title above the body
+    sev = get_effective_severity("repeated-title", severity_overrides)
+    if (
+        sev and article
+        and not is_drop_repeated_title_enabled()
+        and any(not is_short_form_platform(platform) for platform in platforms)
+        and repeats_title(article.body, article.title)
+    ):
+        results.append(CheckResult(
+            severity=sev,
+            check_name="repeated-title",
+            message="The first heading repeats the title (setting: drop_repeated_title)",
+        ))
 
     return results
 
@@ -465,3 +506,24 @@ def check_file(
     )
 
     return CheckReport(file=str(file_path), results=results)
+
+
+_NOTICES = {
+    "broken-relative-links": (
+        "Relative links will not work on other sites. "
+        "Set your site address: crier config set site_base_url https://yoursite.com"
+    ),
+    "repeated-title": (
+        "The post starts with its own title, so long-form platforms show the title twice. "
+        "To drop it: crier config set drop_repeated_title true"
+    ),
+}
+_NOTICES["other-relative-links"] = _NOTICES["broken-relative-links"]
+
+
+def publish_notices(report: CheckReport) -> list[str]:
+    """What a person should know before posting, each once, naming the setting that helps."""
+    notices = (
+        _NOTICES.get(r.check_name) for r in report.results
+    )
+    return list(dict.fromkeys(notice for notice in notices if notice))

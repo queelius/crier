@@ -466,3 +466,42 @@ def test_every_preview_counts_the_link_of_a_supplied_rewrite(
         "mcp": "error" in crier_publish(str(md), "bluesky", dry_run=True, rewrite_content=rewrite),
     }
     assert refused == dict.fromkeys(refused, bool(excess))
+
+
+@pytest.mark.parametrize(
+    ("body", "expected"),
+    [
+        ("# My `post` &amp; more\n\nText.\n", "Text.\n"),
+        ("My post & more\n===\nText.\n", "Text.\n"),
+        ("[Home](/) / Blog\n\n# My post & more #\n\nText.\n", "[Home](/) / Blog\n\nText.\n"),
+        ("# My post & more\n\n# My post & more\n", "# My post & more\n"),
+        ("# Another heading\n\n# My post & more\n", None),
+        ("```\n# My post & more\n```\n", None),
+        ("# My post & more\n", None),
+    ],
+    ids=["atx", "setext", "after-breadcrumb", "only-first", "not-first", "code", "nothing-else"],
+)
+def test_drop_repeated_title(body, expected, recording_platform, tmp_registry, monkeypatch):
+    from crier.checker import check_file
+    from crier.config import set_boolean_setting
+    from crier.publishing import PublishRequest, prepare_request
+
+    md = tmp_registry / "post.md"
+    md.write_text(f"---\ntitle: My post & more\n---\n{body}")
+
+    def posted():
+        return prepare_request(PublishRequest(md, "test_platform")).article.body
+
+    def noticed():
+        return "repeated-title" in {r.check_name for r in check_file(md, ["test_platform"]).results}
+
+    unchanged = posted()
+    assert unchanged.strip() == body.strip()  # off by default
+    assert noticed() == (expected is not None)
+
+    set_boolean_setting("drop_repeated_title", True)
+    assert posted().strip() == (body if expected is None else expected).strip()
+    assert not noticed()
+
+    monkeypatch.setattr(recording_platform, "is_short_form", True)
+    assert posted() == unchanged

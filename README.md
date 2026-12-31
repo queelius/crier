@@ -204,6 +204,7 @@ profiles:
 | `file_extensions` | Extensions to scan (default: `.md`) |
 | `default_profile` | Default platforms when none specified |
 | `rewrite_author` | Default `--rewrite-author` value |
+| `drop_repeated_title` | `true` removes a first heading that repeats the title, on long-form platforms (default: `false`) |
 
 ### Environment Variables
 
@@ -256,13 +257,27 @@ Each post links back to its canonical URL. Crier takes it from the first of thes
 Without `canonical_url` and `site_base_url`, a post goes out with no link back. It is
 still recorded, but `crier audit` cannot publish it.
 
+### Repeated titles
+
+Many sites start the page body with its title. dev.to and other long-form platforms
+show the title themselves, so readers see it twice. This setting removes the first
+heading when it is a level-one heading equal to the front matter title:
+
+```bash
+crier config set drop_repeated_title true
+```
+
+It does not change short-form posts, rewrites or your files.
+
 ### Links and filters
 
 Date and tag filters support both front matter formats. When `site_base_url` is
 configured, Crier resolves relative links and images against the article's
 canonical URL, including an explicitly supplied `canonical_url`. Root-relative
 links use the site's origin. Markdown references and HTML `href`/`src` attributes
-are supported; code examples and surrounding formatting are preserved.
+are supported; code examples and surrounding formatting are preserved. Without
+`site_base_url`, relative links stay as they are and will not work on other sites.
+`crier publish` warns about them.
 
 ## Commands
 
@@ -555,8 +570,12 @@ crier check post.md --json
 | `short-body` | warning | Very short content body |
 | `bluesky-length` | warning | Content exceeds Bluesky character limit |
 | `mastodon-length` | warning | Content exceeds Mastodon character limit |
-| `missing-description` | info | No description field |
+| `missing-description` | warning | No description field |
+| `broken-relative-links` | warning | Relative Markdown links, and `site_base_url` is not set |
+| `other-relative-links` | info | The same for HTML links and link references |
+| `image-alt-text` | info | Image without alt text |
 | `devto-canonical` | info | No canonical URL for dev.to |
+| `repeated-title` | info | The body starts with the title (see `drop_repeated_title`) |
 
 **Publish integration:** Pre-publish checks run automatically before publishing. Use `--no-check` to skip, `--strict` to block on warnings.
 

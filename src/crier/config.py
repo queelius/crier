@@ -338,6 +338,30 @@ def set_site_base_url(url: str) -> None:
     _save_global_value("site_base_url", url)
 
 
+def _is_enabled(key: str) -> bool:
+    return load_config().get(key) is True
+
+
+def is_drop_repeated_title_enabled() -> bool:
+    """Whether long-form posts lose a first H1 that repeats the title (default: False).
+
+    Configure in ~/.config/crier/config.yaml:
+        drop_repeated_title: true
+    """
+    return _is_enabled("drop_repeated_title")
+
+
+# Settings that ``crier config set`` accepts as true or false.
+BOOLEAN_SETTINGS = ("drop_repeated_title",)
+
+
+def set_boolean_setting(key: str, value: bool) -> None:
+    """Turn one of BOOLEAN_SETTINGS on or off in the config file."""
+    if key not in BOOLEAN_SETTINGS:
+        raise KeyError(key)
+    _save_global_value(key, value)
+
+
 def _host(url: str) -> str | None:
     """Host of an absolute http(s) URL, without ``www.``; None for anything else."""
     try:

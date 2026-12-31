@@ -88,6 +88,10 @@ A post is recognized as sent by `canonical_url`, or else by the same source file
 
 One global file, `~/.config/crier/config.yaml` (override the path with `CRIER_CONFIG`); there is no per-project config and no merge logic. Precedence: config file < environment (`CRIER_<PLATFORM>_API_KEY`, `CRIER_DB`, `OPENAI_API_KEY`, `OPENAI_BASE_URL`) < CLI args. `site_root` locates the content project; `content_paths` resolve against `site_root` (never CWD), while the registry path is global. Profiles can reference other profiles. Schedules live in `<site_root>/.crier/schedule.yaml` and store absolute source paths (legacy relative paths resolve from `site_root`).
 
+`drop_repeated_title` is off by default because it changes what gets posted; keep that rule for new settings.
+
+New checks in `checker.py` must have severity `info`: `--strict` turns warnings into errors, so a new warning would block posts that passed before. `publish_notices(report)` picks the findings that are shown before posting.
+
 ## Non-Obvious Conventions
 
 Violating these causes regressions that are not visible from any single file.

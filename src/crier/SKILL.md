@@ -368,7 +368,9 @@ crier audit --sample 5 --since 1m --only-api --long-form
 
 6. **Use --batch for automation**. It handles all the flags for non-interactive use.
 
-7. **Relative links are auto-resolved**. Links like `/posts/other/` are converted to absolute URLs using `site_base_url`. No manual URL fixing needed.
+7. **Relative links are auto-resolved**. Links like `/posts/other/` are converted to absolute URLs using `site_base_url`. No manual URL fixing needed. If `site_base_url` is not set, they stay relative and `crier publish` says so.
+
+8. **Pass on the notices** that `crier publish` prints before posting. Each names the setting that helps. Don't change a setting without asking.
 
 ## Configuration
 
@@ -418,11 +420,11 @@ crier config llm set retry_count 3
 crier config llm set truncate_fallback true
 ```
 
-### Local Config (.crier/config.yaml)
-Project-specific settings:
+### Site settings (same file)
 
 ```yaml
 # Content discovery
+site_root: ~/path/to/site     # content_paths are relative to this
 content_paths:
   - content
 site_base_url: https://yoursite.com
@@ -431,6 +433,9 @@ exclude_patterns:
 file_extensions:
   - .md
   - .mdx                # Optional: for MDX content
+
+# Optional, off by default
+drop_repeated_title: true     # Long-form posts: drop a first H1 equal to the title
 
 # Defaults
 default_profile: everything   # Used when no --to or --profile specified
@@ -445,6 +450,9 @@ rewrite_author: claude-code   # Default author for Claude-generated rewrites
 | `file_extensions` | Extensions to scan (default: `.md`) |
 | `default_profile` | Profile to use when none specified |
 | `rewrite_author` | Default `--rewrite-author` value |
+| `drop_repeated_title` | Drop a first H1 that repeats the title, on long-form platforms (default: `false`) |
+
+The last one can also be set with `crier config set drop_repeated_title true`.
 
 ## Front Matter Requirements
 

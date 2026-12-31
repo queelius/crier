@@ -34,6 +34,7 @@ from .config import (
     set_llm_config,
     set_profile,
 )
+from .audit import AuditItem
 from .converters import parse_markdown_file
 from .converters.markdown import read_source
 from .platforms import PLATFORMS, get_platform
@@ -51,6 +52,7 @@ from .registry import (
     record_publication,
     remove_publication,
 )
+from .publishing import article_for_platform
 from .rewrite import apply_rewrite
 from .utils import (
     find_content_files as _find_content_files,
@@ -622,7 +624,7 @@ def publish(file: str, platform_args: tuple[str, ...], profile_name: str | None,
 
     # Pre-publish validation checks
     if not no_check:
-        from .checker import check_file
+        from .checker import check_file, publish_notices
         from .config import get_check_overrides, get_site_base_url
 
         report = check_file(
@@ -664,6 +666,9 @@ def publish(file: str, platform_args: tuple[str, ...], profile_name: str | None,
                 if info_count:
                     parts.append(f"{info_count} info")
                 console.print(f"[dim]Pre-publish check: {', '.join(parts)}. Continuing...[/dim]")
+                if not (rewrite_content or rewrite_file):
+                    for notice in publish_notices(report):
+                        console.print(f"  [yellow]•[/yellow] {notice}")
 
     # Materialize --rewrite-file into rewrite_content before any branch
     # consumes it. The scheduling branch below returns early, so reading
@@ -905,11 +910,12 @@ def publish(file: str, platform_args: tuple[str, ...], profile_name: str | None,
                 platform_cls = get_platform(platform_name)
                 platform = platform_cls(api_key or "dry-run")
                 max_len = platform.max_content_length
-                length = len(article.body)
+                posted = article if is_rewritten else article_for_platform(article, platform)
+                length = len(posted.body)
                 if manual or is_manual_mode_key(api_key):
-                    length = len(platform.format_for_manual(article))
+                    length = len(platform.format_for_manual(posted))
                 elif is_rewritten:  # Count what is posted, including the link
-                    length = platform.rewrite_length(article)
+                    length = platform.rewrite_length(posted)
 
                 # Check if auto-rewrite would be triggered
                 if (
@@ -1062,7 +1068,9 @@ def publish(file: str, platform_args: tuple[str, ...], profile_name: str | None,
 
             # Handle manual mode (--manual flag or auto-detected from key)
             elif use_manual:
-                manual_content = platform.format_for_manual(article)
+                manual_content = platform.format_for_manual(
+                    article if is_rewritten else article_for_platform(article, platform)
+                )
                 compose_url = platform.compose_url or f"https://{platform_name}.com"
 
                 # Check content length if applicable
@@ -1848,12 +1856,21 @@ def config():
 @click.argument("key")
 @click.argument("value")
 def config_set(key: str, value: str):
-    """Set a configuration value (e.g., devto.api_key, site_base_url)."""
-    from .config import set_site_base_url
+    """Set a configuration value (e.g., devto.api_key, site_base_url).
+
+    \b
+    On or off (true/false):
+        drop_repeated_title  Drop a first H1 that repeats the title, on long-form platforms
+    """
+    from .config import BOOLEAN_SETTINGS, set_boolean_setting, set_site_base_url
 
     parts = key.split(".")
 
-    if key == "site_base_url":
+    if key in BOOLEAN_SETTINGS:
+        enabled = click.BOOL.convert(value, None, None)
+        set_boolean_setting(key, enabled)
+        console.print(f"[green]Set {key}: {str(enabled).lower()}[/green]")
+    elif key == "site_base_url":
         set_site_base_url(value)
         console.print(f"[green]Set site_base_url: {value}[/green]")
         console.print(
@@ -1868,6 +1885,7 @@ def config_set(key: str, value: str):
         console.print(f"[red]Unknown config key: {key}[/red]")
         console.print("Use: crier config set <platform>.api_key <value>")
         console.print("     crier config set site_base_url <url>")
+        console.print(f"     crier config set {'|'.join(BOOLEAN_SETTINGS)} true|false")
 
 
 @config.command(name="get")
@@ -1965,6 +1983,13 @@ def config_show():
         console.print("[bold]Site Base URL[/bold] [dim](for canonical URL inference)[/dim]")
         console.print("  [dim]Not configured - canonical_url required in front matter[/dim]")
         console.print("  [dim]Set with: crier config set site_base_url https://yoursite.com[/dim]")
+        console.print()
+
+    from .config import BOOLEAN_SETTINGS
+    if enabled := [key for key in BOOLEAN_SETTINGS if cfg.get(key) is True]:
+        console.print("[bold]Turned On[/bold]")
+        for key in enabled:
+            console.print(f"  {key}")
         console.print()
 
     # Show exclude patterns
@@ -2880,6 +2905,9 @@ def audit(path: str | None, platform_filter: tuple[str, ...], profile_name: str 
             )
         actionable_items = checked_items
 
+    if not silent:
+        _print_publish_notices(actionable_items)
+
     # Dry run mode - show what would be published without doing it
     if dry_run:
         console.print("\n[bold]Dry Run Preview[/bold]")
@@ -3388,6 +3416,25 @@ def _print_schedule_problems(problems: dict[str, str]) -> None:
     """Say now which scheduled rewrites would fail when their time comes."""
     for platform_name, problem in problems.items():
         console.print(f"  [red]✗ {platform_name} would fail: {problem}[/red]")
+
+
+def _print_publish_notices(items: list[AuditItem]) -> None:
+    """Print each pre-publish notice once, with the number of files it concerns."""
+    from .checker import check_file, publish_notices
+    from .config import get_check_overrides, get_site_base_url
+
+    # Short-form platforms get a rewrite, so the body's links and title do not matter.
+    platforms: dict[Path, list[str]] = {}
+    for item in items:
+        if not is_short_form_platform(item.platform):
+            platforms.setdefault(item.source_file, []).append(item.platform)
+    counts: dict[str, int] = {}
+    for file_path, targets in platforms.items():
+        report = check_file(file_path, targets, get_check_overrides(), get_site_base_url())
+        for notice in publish_notices(report):
+            counts[notice] = counts.get(notice, 0) + 1
+    for notice, count in counts.items():
+        console.print(f"  [yellow]•[/yellow] {notice} ({count} file{'s' if count != 1 else ''})")
 
 
 def _find_record(file: str) -> tuple[str, dict[str, Any]] | None:

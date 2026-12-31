@@ -5,6 +5,7 @@ from datetime import date, timedelta
 from pathlib import Path
 from unittest.mock import patch, MagicMock
 
+import pytest
 import yaml
 from click.testing import CliRunner
 
@@ -18,6 +19,7 @@ from crier.checker import (
     check_front_matter,
     check_platform_specific,
     get_effective_severity,
+    publish_notices,
 )
 from crier.cli import cli
 
@@ -342,6 +344,17 @@ class TestCheckContent:
         body = "Check [this link](/posts/other-article/) for more."
         results = check_content(body, site_base_url="https://example.com")
         assert not any(r.check_name == "broken-relative-links" for r in results)
+
+    @pytest.mark.parametrize("body", ['<a href="/a/">a</a>', "[a][1]\n\n[1]: ../a/"])
+    def test_other_relative_links_are_noticed_but_never_block(self, body):
+        """``--strict`` turns warnings into errors, so a new finding must not be a warning."""
+        found = check_content(body, {"short-body": "disabled"}, site_base_url=None)
+        report = CheckReport("a.md", found)
+        assert len(publish_notices(report)) == 1
+        assert report.with_elevated_warnings().passed
+        assert not check_content(
+            body, {"short-body": "disabled"}, site_base_url="https://example.com"
+        )
 
     def test_absolute_link_no_warning(self):
         body = "Check [this](https://example.com/page) for more."

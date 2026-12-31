@@ -672,6 +672,8 @@ def crier_publish(
     except UnreadableReceipt as exc:
         return _receipt_error(exc)
 
+    from .checker import check_file, publish_notices
+    from .config import get_check_overrides, get_site_base_url
     from .registry import is_file_published, is_published
     canonical = article.canonical_url
     preview = {
@@ -686,6 +688,9 @@ def crier_publish(
         "unrecorded_publication": (
             {"article_id": unrecorded.article_id, "url": unrecorded.url} if unrecorded else None
         ),
+        "notices": [] if is_rewritten else publish_notices(check_file(
+            resolved, [platform], get_check_overrides(), get_site_base_url()
+        )),
     }
 
     if dry_run:

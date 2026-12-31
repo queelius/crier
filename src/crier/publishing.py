@@ -12,8 +12,9 @@ from dataclasses import dataclass, field, replace
 from enum import Enum
 from pathlib import Path
 
-from .config import get_api_key, get_platform_mode
+from .config import get_api_key, get_platform_mode, is_drop_repeated_title_enabled
 from .converters import parse_markdown_file
+from .converters._title import drop_repeated_title
 from .llm.provider import LLMProvider
 from .platforms import get_platform
 from .platforms.base import Article, Platform, PublishResult, ThreadPublishResult
@@ -165,6 +166,13 @@ class PublishOutcome:
         return self.result.compose_url if isinstance(self.result, PublishResult) else None
 
 
+def article_for_platform(article: Article, adapter: Platform) -> Article:
+    """Apply the opt-in body settings to an article that is posted as written."""
+    if not adapter.is_short_form and is_drop_repeated_title_enabled():
+        return replace(article, body=drop_repeated_title(article.body, article.title))
+    return article
+
+
 def rewrite_problem(article: Article, adapter: Platform) -> str | None:
     """Why this rewritten article is too long to post, counting the link, or None."""
     limit = adapter.max_content_length
@@ -279,6 +287,7 @@ def prepare_request(
                     plan.rewrite_author = f"llm:{provider.model}"
         if not plan.rewritten:
             plan.rewrite_author = None
+            plan.article = article_for_platform(plan.article, plan.adapter)
         if request.thread.enabled:
             from .threading import split_into_thread
 
