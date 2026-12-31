@@ -8,6 +8,7 @@ from datetime import date, datetime
 from pathlib import Path
 from typing import Any
 
+from .config import explicit_canonical_url
 from .converters.markdown import parse_front_matter
 
 
@@ -296,7 +297,7 @@ def check_platform_specific(
 
         elif platform == "devto":
             sev = get_effective_severity("devto-canonical", severity_overrides)
-            if sev and not front_matter.get("canonical_url"):
+            if sev and not explicit_canonical_url(front_matter):
                 results.append(CheckResult(
                     severity=sev,
                     check_name="devto-canonical",

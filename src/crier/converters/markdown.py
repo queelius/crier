@@ -7,7 +7,13 @@ from typing import Any
 import yaml
 
 from ..platforms.base import Article
-from ..config import get_site_base_url, get_content_paths, get_project_root, infer_canonical_url
+from ..config import (
+    explicit_canonical_url,
+    get_content_paths,
+    get_project_root,
+    get_site_base_url,
+    infer_canonical_url,
+)
 from ._links import resolve_relative_links as resolve_relative_links
 
 
@@ -71,8 +77,9 @@ def parse_markdown_file(
 ) -> Article:
     """Parse a markdown file into an Article.
 
-    Extracts front matter and body content. If canonical_url is not in front matter
-    and site_base_url is configured, infers it from the file path using Hugo conventions.
+    Extracts front matter and body content. The canonical URL is canonical_url from
+    front matter, else an absolute url. If neither is present and site_base_url is
+    configured, infers it from the file path using Hugo conventions.
 
     Args:
         path: Path to the markdown file
@@ -88,7 +95,7 @@ def parse_markdown_file(
     title = front_matter.get("title", path.stem)
     description = front_matter.get("description")
     raw_tags = front_matter.get("tags", [])
-    canonical_url = front_matter.get("canonical_url")
+    canonical_url = explicit_canonical_url(front_matter)
     published = front_matter.get("published", True)
     cover_image = front_matter.get("cover_image") or front_matter.get("image")
 

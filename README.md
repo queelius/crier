@@ -245,6 +245,10 @@ canonical_url = "https://myblog.com/my-post"
 Your content here...
 ```
 
+If `canonical_url` is absent, an absolute `url: https://...` is used as the canonical
+URL. A relative `url` such as `/my-post/` overrides the path that Crier appends to
+`site_base_url`, as in Hugo.
+
 Date and tag filters support both front matter formats. When `site_base_url` is
 configured, Crier resolves relative links and images against the article's
 canonical URL, including an explicitly supplied `canonical_url`. Root-relative

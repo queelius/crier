@@ -8,6 +8,7 @@ Precedence: global config < env vars < CLI args.
 import os
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlsplit
 
 import yaml
 
@@ -337,6 +338,23 @@ def set_site_base_url(url: str) -> None:
     _save_global_value("site_base_url", url)
 
 
+def explicit_canonical_url(front_matter: dict[str, Any]) -> str | None:
+    """Return the canonical address a page's front matter states outright.
+
+    ``canonical_url`` wins. Otherwise an absolute http(s) ``url`` is the page's
+    own address. A relative ``url`` is Hugo's path override, which needs a site
+    base URL, so it is left to ``infer_canonical_url``.
+    """
+    if canonical_url := front_matter.get("canonical_url"):
+        return canonical_url
+    url = str(front_matter.get("url") or "").strip()
+    try:
+        parts = urlsplit(url)
+    except ValueError:
+        return None
+    return url if parts.scheme in ("http", "https") and parts.netloc else None
+
+
 def infer_canonical_url(
     file_path: Path,
     content_root: Path,
@@ -349,7 +367,8 @@ def infer_canonical_url(
         file_path: Path to the markdown file (e.g., content/post/2025-01-04-slug/index.md)
         content_root: Root of content directory (e.g., content/)
         base_url: Site base URL (e.g., https://metafunctor.com)
-        front_matter: The page's front matter; its ``url`` and ``slug`` keys
+        front_matter: The page's front matter; an address it states outright
+            is returned as is, and its relative ``url`` and ``slug`` keys
             override the path the same way Hugo's do.
 
     Returns:
@@ -366,6 +385,8 @@ def infer_canonical_url(
     Site-level ``[permalinks]`` patterns are not modelled.
     """
     front_matter = front_matter or {}
+    if canonical_url := explicit_canonical_url(front_matter):
+        return canonical_url
     explicit_url = front_matter.get("url")
     if explicit_url:
         return f"{base_url}/{str(explicit_url).strip('/')}/"

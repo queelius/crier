@@ -532,3 +532,33 @@ def test_content_root_accepts_documented_string_path(tmp_path):
     md.write_text('---\ntitle: Post\n---\nBody')
     article = parse_markdown_file(md, content_root=str(md.parent), base_url="https://example.com")
     assert article.canonical_url == "https://example.com/post/"
+
+
+@pytest.mark.parametrize(
+    ("lines", "expected"),
+    [
+        ("url: https://example.com/post/a/", "https://example.com/post/a/"),
+        (
+            "url: https://example.com/post/a/\ncanonical_url: https://other.example/a/",
+            "https://other.example/a/",
+        ),
+        ("url: /post/a/", "https://site.example/post/a/"),
+    ],
+    ids=["absolute-url", "canonical-url-wins", "relative-url-joins-site"],
+)
+def test_front_matter_url_as_canonical_address(tmp_path, monkeypatch, lines, expected):
+    """Static-site copies carry only an absolute ``url``; posts must link back to it.
+
+    Regression: the absolute url was ignored, or glued onto site_base_url as
+    https://site.example/https://example.com/post/a/.
+    """
+    config = tmp_path / "config.yaml"
+    config.write_text(
+        f"site_root: {tmp_path}\nsite_base_url: https://site.example\ncontent_paths: [post]\n"
+    )
+    monkeypatch.setenv("CRIER_CONFIG", str(config))
+    md = tmp_path / "post" / "a" / "index.md"
+    md.parent.mkdir(parents=True)
+    md.write_text(f"---\ntitle: A\n{lines}\n---\nBody.")
+
+    assert parse_markdown_file(md).canonical_url == expected
