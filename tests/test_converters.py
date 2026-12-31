@@ -537,20 +537,20 @@ def test_content_root_accepts_documented_string_path(tmp_path):
 @pytest.mark.parametrize(
     ("lines", "expected"),
     [
-        ("url: https://example.com/post/a/", "https://example.com/post/a/"),
-        (
-            "url: https://example.com/post/a/\ncanonical_url: https://other.example/a/",
-            "https://other.example/a/",
-        ),
-        ("url: /post/a/", "https://site.example/post/a/"),
+        ("url: https://www.site.example/b/", "https://www.site.example/b/"),
+        ("url: https://news.example/story", "https://site.example/post/a/"),
+        ("url: /b/", "https://site.example/b/"),
+        ("url: /b.html", "https://site.example/b.html"),
+        ("url: https://site.example/b/\ncanonical_url: https://x.example/", "https://x.example/"),
+        ('canonical_url: "  "', "https://site.example/post/a/"),
     ],
-    ids=["absolute-url", "canonical-url-wins", "relative-url-joins-site"],
+    ids=["own-site", "link-post", "relative", "file", "canonical-wins", "blank-canonical"],
 )
 def test_front_matter_url_as_canonical_address(tmp_path, monkeypatch, lines, expected):
-    """Static-site copies carry only an absolute ``url``; posts must link back to it.
+    """Posts must link back to a page that exists.
 
-    Regression: the absolute url was ignored, or glued onto site_base_url as
-    https://site.example/https://example.com/post/a/.
+    Regression: an absolute url was glued onto site_base_url, as in
+    https://site.example/https://news.example/story/.
     """
     config = tmp_path / "config.yaml"
     config.write_text(

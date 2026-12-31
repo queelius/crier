@@ -237,17 +237,26 @@ TOML front matter is also supported (delimited by `+++`):
 title = "My Amazing Post"
 description = "A brief description"
 tags = ["python", "programming"]
-
-[extra]
 canonical_url = "https://myblog.com/my-post"
 +++
 
 Your content here...
 ```
 
-If `canonical_url` is absent, an absolute `url: https://...` is used as the canonical
-URL. A relative `url` such as `/my-post/` overrides the path that Crier appends to
-`site_base_url`, as in Hugo.
+### Page addresses
+
+Each post links back to its canonical URL. Crier takes it from the first of these:
+
+1. `canonical_url` in the front matter.
+2. `site_base_url` plus the front matter `url`, or the file's path under
+   `content_paths` with `slug` applied, as Hugo does by default. An absolute `url` on
+   your own site is used as is. One on another site is where a link post points, so
+   Crier uses the path.
+
+Without `canonical_url` and `site_base_url`, a post goes out with no link back. It is
+still recorded, but `crier audit` cannot publish it.
+
+### Links and filters
 
 Date and tag filters support both front matter formats. When `site_base_url` is
 configured, Crier resolves relative links and images against the article's

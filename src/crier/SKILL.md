@@ -455,4 +455,4 @@ canonical_url: "https://yourblog.com/your-article/"
 ---
 ```
 
-The `canonical_url` is required - it's the article's identity for tracking and linking.
+The `canonical_url` is the article's identity for tracking and linking. If `site_base_url` is set, Crier can infer it from `url`, `slug` and the file's path.

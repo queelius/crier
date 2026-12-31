@@ -8,8 +8,8 @@ from datetime import date, datetime
 from pathlib import Path
 from typing import Any
 
-from .config import explicit_canonical_url
-from .converters.markdown import parse_front_matter
+from .converters.markdown import parse_front_matter, parse_markdown_file
+from .platforms.base import Article
 
 
 @dataclass
@@ -270,9 +270,14 @@ def check_platform_specific(
     front_matter: dict[str, Any],
     platforms: list[str],
     severity_overrides: dict[str, str] | None = None,
+    article: Article | None = None,
 ) -> list[CheckResult]:
-    """Run platform-specific validation checks."""
+    """Run platform-specific validation checks.
+
+    ``article`` is the parsed file, when there is one: what would really be posted.
+    """
     results: list[CheckResult] = []
+    canonical_url = article.canonical_url if article else front_matter.get("canonical_url")
 
     for platform in platforms:
         if platform == "bluesky":
@@ -297,7 +302,7 @@ def check_platform_specific(
 
         elif platform == "devto":
             sev = get_effective_severity("devto-canonical", severity_overrides)
-            if sev and not explicit_canonical_url(front_matter):
+            if sev and not canonical_url:
                 results.append(CheckResult(
                     severity=sev,
                     check_name="devto-canonical",
@@ -376,8 +381,9 @@ def check_article(
     severity_overrides: dict[str, str] | None = None,
     site_base_url: str | None = None,
     check_links: bool = False,
+    article: Article | None = None,
 ) -> list[CheckResult]:
-    """Run all checks on parsed article content (pure function, no I/O).
+    """Run all checks on parsed article content (does not read the file).
 
     Args:
         front_matter: Parsed YAML front matter dict
@@ -386,6 +392,7 @@ def check_article(
         severity_overrides: Dict of check_name -> severity from config
         site_base_url: Site base URL for relative link validation
         check_links: Whether to check external links (slow, opt-in)
+        article: The parsed file, for checks of what would really be posted
 
     Returns:
         List of CheckResult findings
@@ -396,7 +403,7 @@ def check_article(
 
     if platforms:
         results.extend(
-            check_platform_specific(body, front_matter, platforms, severity_overrides)
+            check_platform_specific(body, front_matter, platforms, severity_overrides, article)
         )
 
     if check_links:
@@ -449,8 +456,12 @@ def check_file(
 
     front_matter, body = parse_front_matter(content)
 
+    try:
+        article = parse_markdown_file(file_path)
+    except Exception:  # noqa: BLE001 — publishing reports a file that cannot be parsed
+        article = None
     results = check_article(
-        front_matter, body, platforms, severity_overrides, site_base_url, check_links
+        front_matter, body, platforms, severity_overrides, site_base_url, check_links, article
     )
 
     return CheckReport(file=str(file_path), results=results)

@@ -5,7 +5,6 @@ from datetime import date, timedelta
 from pathlib import Path
 from unittest.mock import patch, MagicMock
 
-import pytest
 import yaml
 from click.testing import CliRunner
 
@@ -417,9 +416,8 @@ class TestCheckPlatformSpecific:
         check = next(r for r in results if r.check_name == "devto-canonical")
         assert check.platform == "devto"
 
-    @pytest.mark.parametrize("field", ["canonical_url", "url"])
-    def test_devto_canonical_present(self, field):
-        fm = {field: "https://example.com/post"}
+    def test_devto_canonical_present(self):
+        fm = {"canonical_url": "https://example.com/post"}
         results = check_platform_specific("body", fm, ["devto"])
         assert not any(r.check_name == "devto-canonical" for r in results)
 

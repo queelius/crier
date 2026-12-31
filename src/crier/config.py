@@ -338,21 +338,14 @@ def set_site_base_url(url: str) -> None:
     _save_global_value("site_base_url", url)
 
 
-def explicit_canonical_url(front_matter: dict[str, Any]) -> str | None:
-    """Return the canonical address a page's front matter states outright.
-
-    ``canonical_url`` wins. Otherwise an absolute http(s) ``url`` is the page's
-    own address. A relative ``url`` is Hugo's path override, which needs a site
-    base URL, so it is left to ``infer_canonical_url``.
-    """
-    if canonical_url := front_matter.get("canonical_url"):
-        return canonical_url
-    url = str(front_matter.get("url") or "").strip()
+def _host(url: str) -> str | None:
+    """Host of an absolute http(s) URL, without ``www.``; None for anything else."""
     try:
         parts = urlsplit(url)
+        host = parts.hostname if parts.scheme in ("http", "https") else None
     except ValueError:
         return None
-    return url if parts.scheme in ("http", "https") and parts.netloc else None
+    return host.removeprefix("www.") if host else None
 
 
 def infer_canonical_url(
@@ -367,8 +360,7 @@ def infer_canonical_url(
         file_path: Path to the markdown file (e.g., content/post/2025-01-04-slug/index.md)
         content_root: Root of content directory (e.g., content/)
         base_url: Site base URL (e.g., https://metafunctor.com)
-        front_matter: The page's front matter; an address it states outright
-            is returned as is, and its relative ``url`` and ``slug`` keys
+        front_matter: The page's front matter; its ``url`` and ``slug`` keys
             override the path the same way Hugo's do.
 
     Returns:
@@ -378,18 +370,24 @@ def infer_canonical_url(
     - content/post/slug/index.md -> /post/slug/
     - content/papers/name/index.md -> /papers/name/
     - content/about/_index.md -> /about/
-    - front matter ``url: /x/y/`` -> /x/y/
+    - front matter ``url: /x/y/`` -> /x/y/ (``url: /x.html`` -> /x.html)
     - front matter ``slug: s`` on content/post/2025-01-04-x/index.md -> /post/s/
       (a section's _index.md keeps its path)
+
+    An absolute ``url`` on the site's own host is already the page's address. One
+    on another host is where a link post points, so the path decides.
 
     Site-level ``[permalinks]`` patterns are not modelled.
     """
     front_matter = front_matter or {}
-    if canonical_url := explicit_canonical_url(front_matter):
-        return canonical_url
-    explicit_url = front_matter.get("url")
-    if explicit_url:
-        return f"{base_url}/{str(explicit_url).strip('/')}/"
+    explicit_url = str(front_matter.get("url") or "").strip()
+    if url_host := _host(explicit_url):
+        if url_host == _host(base_url):
+            return explicit_url
+    elif explicit_url:
+        path = explicit_url.strip("/")
+        names_a_file = path.lower().endswith((".html", ".htm"))
+        return f"{base_url}/{path}" + ("" if names_a_file or not path else "/")
 
     file_path = Path(file_path).resolve()
     content_root = Path(content_root).resolve()
@@ -418,7 +416,7 @@ def infer_canonical_url(
         parts[-1] = str(slug).strip("/")
 
     url_path = "/".join(parts)
-    return f"{base_url}/{url_path}/"
+    return f"{base_url}/{url_path}/" if url_path else f"{base_url}/"
 
 
 # Default file extensions for content discovery
