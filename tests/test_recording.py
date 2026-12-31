@@ -9,6 +9,7 @@ from click.testing import CliRunner
 
 from crier import registry
 from crier.audit import audit_content
+from crier.campaign import build_plan
 from crier.cli import cli
 from crier.config import get_config_path
 from crier.platforms.base import PublishResult
@@ -30,8 +31,12 @@ def write_post(root: Path, name: str, front_matter: str) -> Path:
 
 
 def unsent(*posts: Path) -> list[Path]:
+    """The posts that audit would still send. A campaign must choose the same ones."""
     report = audit_content(posts, [PLATFORM])
-    return [row.source_file for row in report.files if PLATFORM not in row.published_on]
+    by_audit = [row.source_file for row in report.files if PLATFORM not in row.published_on]
+    by_campaign = [post["file"] for post in build_plan("c", list(posts), [PLATFORM])["posts"]]
+    assert sorted(map(Path, by_campaign)) == by_audit
+    return by_audit
 
 
 @pytest.mark.parametrize(
@@ -79,15 +84,57 @@ def test_manual_post_without_an_address_is_recorded_for_its_own_file(
     assert unsent(*posts) == []
 
 
-def test_changed_address_does_not_make_a_sent_post_look_new(recording_platform, tmp_registry):
-    """2.0.2 ignored ``slug``, so its recorded addresses differ from today's."""
-    configure(site_base_url="https://e.com", content_paths=["content"])
-    post = write_post(tmp_registry, "post/a/index.md", "title: A\nslug: b")
+def test_articles_that_share_a_path_ending_and_a_title_stay_apart(
+    recording_platform, tmp_registry
+):
+    """2.1 stored some paths as typed, so ``index.md`` can be the tail of many files."""
+    posts = [
+        write_post(tmp_registry, f"{n}/index.md", f"title: Weekly\ncanonical_url: https://e.com/{n}")
+        for n in ("one", "two")
+    ]
     registry.record_publication(
-        "https://e.com/post/a/", PLATFORM, "1", None, title="A", source_file=post
+        "https://e.com/one", PLATFORM, "1", None, title="Weekly", source_file="index.md"
     )
-    copied = write_post(tmp_registry, "post/c/index.md", "title: A")
-    assert unsent(post, copied) == [copied]
+    assert unsent(*posts) == posts[1:]
+    assert publish_and_record(PublishRequest(posts[1], PLATFORM)).success
+    assert unsent(*posts) == []
+
+
+@pytest.mark.parametrize(
+    ("page", "address_in_2_1"),
+    [
+        ("---\nurl: /2012/x.html\n", "https://e.com/2012/x.html/"),
+        ("---\nurl: https://e.com/x/\n", "https://e.com/https://e.com/x/"),
+        ("---\nurl: https://other.org/x\n", "https://e.com/https://other.org/x/"),
+        ("---\nurl: /\n", "https://e.com//"),
+        ("\ufeff---\nslug: x\n", "https://e.com/post/a/"),
+    ],
+    ids=["html", "own-site", "other-site", "home", "byte-order-mark"],
+)
+def test_post_sent_under_its_2_1_address_is_not_sent_again(
+    page, address_in_2_1, recording_platform, tmp_registry
+):
+    """The title was edited since, so only the address can tell."""
+    configure(site_base_url="https://e.com", content_paths=["content"])
+    post = write_post(tmp_registry, "post/a.md", "")
+    registry.record_publication(
+        address_in_2_1, PLATFORM, "1", None, title="Before", source_file=post
+    )
+    post.write_text(f"{page}title: After\n---\nBody.", encoding="utf-8")
+    assert unsent(post) == []
+    assert publish_and_record(PublishRequest(post, PLATFORM)).success
+    assert len(registry.get_all_articles()) == 1
+
+
+def test_file_used_again_for_a_new_article_is_sent(recording_platform, tmp_registry):
+    """A monthly "Now" page keeps its file and title. Only its address is new."""
+    for month in ("november", "december"):
+        post = write_post(
+            tmp_registry, "now.md", f"title: Now\ncanonical_url: https://e.com/now/{month}"
+        )
+        assert unsent(post) == [post]
+        assert publish_and_record(PublishRequest(post, PLATFORM)).success
+        assert unsent(post) == []
 
 
 def test_registry_without_ids_from_an_earlier_version_is_repaired(tmp_registry):

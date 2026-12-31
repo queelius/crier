@@ -5,7 +5,7 @@ from pathlib import Path
 from typing import Iterable
 
 from .converters import parse_markdown_file
-from .registry import find_tracked_article, is_archived, is_file_published, is_published
+from .registry import find_tracked_article, is_archived, is_published
 
 
 @dataclass(frozen=True)
@@ -53,7 +53,7 @@ def exclude_archived(files: Iterable[str | Path]) -> list[Path]:
         path = Path(file)
         try:
             article = parse_markdown_file(str(path))
-            tracked = find_tracked_article(article.canonical_url, path, article.title)
+            tracked = find_tracked_article(article, path)
             if tracked is not None and is_archived(tracked):
                 continue
         except Exception:
@@ -69,13 +69,13 @@ def audit_content(files: Iterable[str | Path], platforms: Iterable[str]) -> Audi
     for path in sorted(Path(file) for file in files):
         try:
             article = parse_markdown_file(str(path))
-            canonical, title = article.canonical_url, article.title
         except Exception:
-            canonical, title = None, path.name
+            rows.append(AuditFile(path, path.name, None, frozenset()))
+            continue
+        tracked = find_tracked_article(article, path)
         published_on = frozenset(
             platform for platform in targets
-            if (canonical and is_published(canonical, platform))
-            or is_file_published(path, title, platform)
+            if tracked is not None and is_published(tracked, platform)
         )
-        rows.append(AuditFile(path, title, canonical, published_on))
+        rows.append(AuditFile(path, article.title, article.canonical_url, published_on))
     return AuditReport(tuple(rows), targets)

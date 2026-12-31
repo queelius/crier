@@ -517,7 +517,7 @@ def check_file(
             results.append(CheckResult(
                 severity=sev,
                 check_name="hugo-permalinks",
-                message=f"Address guessed from the file path, not from Hugo: {problem}",
+                message=f"No address, because Hugo did not give one: {problem}",
             ))
 
     return CheckReport(file=str(file_path), results=results)

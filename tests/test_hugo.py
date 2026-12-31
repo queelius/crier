@@ -6,8 +6,10 @@ import stat
 import pytest
 import yaml
 
+from crier.audit import audit_content
 from crier.checker import check_file
 from crier.converters import parse_markdown_file
+from crier.registry import record_publication
 
 pytestmark = pytest.mark.skipif(os.name == "nt", reason="the stand-in is a shell script")
 
@@ -29,6 +31,7 @@ def site(tmp_path, monkeypatch):
     page.write_text("---\ntitle: A\n---\n![pic](/x.png)")
     config = tmp_path / "config.yaml"
     monkeypatch.setenv("CRIER_CONFIG", str(config))
+    monkeypatch.setenv("CRIER_DB", str(tmp_path / "crier.db"))
     monkeypatch.setenv("PATH", str(tmp_path / "bin"))
 
     def configure(**settings):
@@ -56,9 +59,11 @@ def test_hugo_decides_the_address_only_when_asked(site, tmp_path):
     assert parse_markdown_file(site()).canonical_url == "https://e.com/blog/post/a/"
     assert not ran.exists()
 
+    record_publication("https://e.com/blog/post/a/", "devto", "1", None, title="Before")
     page = site(hugo_permalinks=True)
     assert parse_markdown_file(page).canonical_url == "https://e.com/blog/2024/a/"
     assert setup_findings(page) == []
+    assert audit_content([page], ["devto"]).missing == ()  # sent before the setting was on
 
 
 @pytest.mark.parametrize(
@@ -66,11 +71,12 @@ def test_hugo_decides_the_address_only_when_asked(site, tmp_path):
     [None, "echo broken config >&2; exit 1", "echo not a listing", "echo path,permalink"],
     ids=["not-installed", "fails", "other-output", "page-missing"],
 )
-def test_without_an_answer_the_path_decides_and_the_check_says_so(site, tmp_path, script):
+def test_without_an_answer_there_is_no_address_and_the_check_says_so(site, tmp_path, script):
+    """A guess would make posts sent under Hugo's address look new, and send them again."""
     if script:
         install_hugo(tmp_path / "bin", script)
     page = site(hugo_permalinks=True)
-    assert parse_markdown_file(page).canonical_url == "https://e.com/blog/post/a/"
+    assert parse_markdown_file(page).canonical_url is None
     report = check_file(page, ["devto"])
     assert report.passed and len(setup_findings(page)) == 1
 
@@ -80,5 +86,5 @@ def test_a_hugo_program_in_the_content_folder_is_never_run(site, monkeypatch):
     ran = install_hugo(page.parent, LISTING)
     monkeypatch.chdir(page.parent)
     monkeypatch.setenv("PATH", ".")
-    assert parse_markdown_file(page).canonical_url == "https://e.com/blog/post/a/"
+    assert parse_markdown_file(page).canonical_url is None
     assert not ran.exists()

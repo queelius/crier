@@ -361,6 +361,7 @@ def record_outcome(outcome: PublishOutcome) -> PublishOutcome:
         "platform": platform,
         "title": article.title,
         "source_file": source,
+        "earlier_url": article.earlier_url,
     }
     try:
         if not outcome.result.success:

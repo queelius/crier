@@ -422,6 +422,26 @@ def infer_canonical_url(
         names_a_file = path.lower().endswith((".html", ".htm"))
         return f"{base_url}/{path}" + ("" if names_a_file or not path else "/")
 
+    url_path = _url_path(file_path, content_root, front_matter)
+    return f"{base_url}/{url_path}/" if url_path else f"{base_url}/"
+
+
+def infer_canonical_url_2_1(
+    file_path: Path, content_root: Path, base_url: str, front_matter: dict[str, Any]
+) -> str:
+    """Infer the canonical URL as crier 2.1 did, only to find posts it recorded.
+
+    It joined any ``url`` to the site's address and always added a slash, as in
+    ``https://e.com/x.html/``.
+    """
+    explicit_url = front_matter.get("url")
+    if explicit_url:
+        return f"{base_url}/{str(explicit_url).strip('/')}/"
+    return f"{base_url}/{_url_path(file_path, content_root, front_matter)}/"
+
+
+def _url_path(file_path: Path, content_root: Path, front_matter: dict[str, Any]) -> str:
+    """The page's path on the site, from its place under content_root and its ``slug``."""
     file_path = Path(file_path).resolve()
     content_root = Path(content_root).resolve()
 
@@ -430,7 +450,7 @@ def infer_canonical_url(
         rel_path = file_path.relative_to(content_root)
     except ValueError:
         # File not under content_root, can't infer
-        return f"{base_url}/{file_path.stem}/"
+        return file_path.stem
 
     # Convert path to URL:
     # content/post/2025-01-04-slug/index.md -> post/2025-01-04-slug/
@@ -448,8 +468,7 @@ def infer_canonical_url(
     if slug and parts and not is_section:
         parts[-1] = str(slug).strip("/")
 
-    url_path = "/".join(parts)
-    return f"{base_url}/{url_path}/" if url_path else f"{base_url}/"
+    return "/".join(parts)
 
 
 # Default file extensions for content discovery

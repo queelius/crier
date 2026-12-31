@@ -57,6 +57,10 @@ class Article:
     platform_id: str | None = None
     url: str | None = None
 
+    # The address that crier 2.1 computed for the page, when it was another one.
+    # The registry may have the post under it.
+    earlier_url: str | None = None
+
 
 @dataclass
 class ArticleListing:

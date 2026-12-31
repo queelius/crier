@@ -30,7 +30,7 @@ from .config import (
 )
 from .converters import parse_markdown_file
 from .platforms import PLATFORMS
-from .registry import is_file_published, is_published
+from .registry import find_tracked_article, is_published
 from .utils import find_content_files
 
 if TYPE_CHECKING:
@@ -90,10 +90,11 @@ def build_plan(name: str, files: list, platforms: list[str]) -> dict:
             continue
         if not article.canonical_url:
             continue
+        tracked = find_tracked_article(article, f)
         targets: dict[str, dict] = {}
         for platform in platforms:
-            if is_published(article.canonical_url, platform) or is_file_published(
-                f, article.title, platform
+            if is_published(article.canonical_url, platform) or (
+                tracked is not None and is_published(tracked, platform)
             ):
                 continue
             cell: dict = {"status": "pending"}
@@ -179,6 +180,18 @@ def prepare_campaign(name: str) -> PreparedCampaign | None:
     return PreparedCampaign(name, manifest, plans)
 
 
+def _tracked_file(file: str) -> str | None:
+    """Find the entry of the post as it would be sent now.
+
+    A manifest from an earlier version may have another address for the same page.
+    """
+    try:
+        article = parse_markdown_file(file)
+    except Exception:  # noqa: BLE001 — publishing it will report the problem
+        return None
+    return find_tracked_article(article, file)
+
+
 def run_campaign(
     name: str, *, apply: bool = False, max_cells: int | None = None,
     prepared: PreparedCampaign | None = None,
@@ -222,6 +235,7 @@ def run_campaign(
     for index, post in enumerate(manifest.get("posts", [])):
         canonical = post.get("canonical_url")
         file = post.get("file")
+        tracked = _tracked_file(file) if file else None
         for platform, cell in post.get("targets", {}).items():
             if apply and max_cells is not None and attempted >= max_cells:
                 save_manifest(name, manifest)
@@ -237,7 +251,7 @@ def run_campaign(
             # is skipped here even if the manifest still says pending. This is
             # what makes a run crash-resumable and duplicate-safe.
             if (canonical and is_published(canonical, platform)) or (
-                file and is_file_published(file, post.get("title"), platform)
+                tracked is not None and is_published(tracked, platform)
             ):
                 summary.skipped += 1
                 if apply:

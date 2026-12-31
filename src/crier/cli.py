@@ -46,6 +46,7 @@ from .registry import (
     get_article_by_file,
     get_failures,
     get_platform_publications,
+    get_recorded_address,
     get_registry_path,
     infer_section,
     is_published,
@@ -1204,9 +1205,11 @@ def publish(file: str, platform_args: tuple[str, ...], profile_name: str | None,
                         url=post_url or None,
                         title=article.title,
                         source_file=Path(file).resolve(),
+                        typed_path=file,
                         rewritten=is_rewritten,
                         rewrite_author=rewrite_author if is_rewritten else None,
                         posted_content=posted_content if is_rewritten else None,
+                        earlier_url=article.earlier_url,
                     )
 
                     is_import = getattr(result, 'is_import_mode', False)
@@ -1269,6 +1272,8 @@ def publish(file: str, platform_args: tuple[str, ...], profile_name: str | None,
                     error_msg=str(e),
                     title=article.title,
                     source_file=Path(file).resolve(),
+                    typed_path=file,
+                    earlier_url=article.earlier_url,
                 )
 
     # Calculate summary
@@ -3468,15 +3473,17 @@ def _print_publish_notices(items: list[AuditItem]) -> None:
 
 def _find_record(file: str) -> tuple[str, dict[str, Any]] | None:
     """Find the registry entry for a content file, as (key, entry)."""
-    if by_file := get_article_by_file(file):
-        return by_file
     try:
-        article = parse_markdown_file(file)
-    except Exception:  # noqa: BLE001 — an unreadable file is simply not tracked
-        return None
-    slug = find_tracked_article(article.canonical_url, file, article.title)
-    entry = get_article(slug) if slug is not None else None
-    return (entry["canonical_url"] or slug, entry) if entry else None
+        slug = find_tracked_article(parse_markdown_file(file), file)
+    except Exception:  # noqa: BLE001 — an unreadable file has no address to look for
+        slug = None
+    tracked = get_article(slug) if slug is not None else None
+    by_path = get_article_by_file(Path(file).resolve())
+    # A file used again for another article can have several entries.
+    if tracked and (not by_path or tracked["source_file"] == by_path[1]["source_file"]):
+        return tracked["canonical_url"] or slug, tracked
+    # Earlier versions stored some paths as they were typed.
+    return by_path or get_article_by_file(file)
 
 
 @cli.command()
@@ -3760,7 +3767,7 @@ def register(file: str, platform_name: str, url: str | None, article_id: str | N
         return
 
     # Check if already registered
-    tracked = find_tracked_article(article.canonical_url, file, article.title)
+    tracked = find_tracked_article(article, file)
     if tracked is not None and is_published(tracked, platform_name):
         console.print(f"[yellow]Already registered to {platform_name}.[/yellow]")
         if not yes and not click.confirm("Overwrite existing entry?", default=False):
@@ -3773,6 +3780,8 @@ def register(file: str, platform_name: str, url: str | None, article_id: str | N
         url=url,
         title=article.title,
         source_file=Path(file).resolve(),
+        typed_path=file,
+        earlier_url=article.earlier_url,
     )
 
     console.print(f"[green]✓ Registered {file} as published to {platform_name}[/green]")
@@ -3795,7 +3804,7 @@ def unregister(file: str, platform_name: str):
     """
     article = parse_markdown_file(file)
 
-    tracked = find_tracked_article(article.canonical_url, file, article.title)
+    tracked = find_tracked_article(article, file)
     if not article.canonical_url and tracked is None:
         console.print("[red]Error: Missing canonical_url in front matter[/red]")
         console.print("[dim]This file is not tracked in the registry.[/dim]")
@@ -3842,7 +3851,7 @@ def link(file: str, url: str | None):
     title = article.title
 
     if not url:
-        url = article.canonical_url
+        url = get_recorded_address(article.canonical_url, article.earlier_url)
         if not url:
             console.print("[red]Error: No canonical URL provided and none found in front matter.[/red]")
             console.print()
@@ -3868,6 +3877,7 @@ def link(file: str, url: str | None):
         title=title or "untitled",
         canonical_url=url,
         source_file=source_file,
+        typed_path=file_path,
     )
 
     update_article_metadata(
@@ -4346,7 +4356,7 @@ def delete(file: str, platform_args: tuple[str, ...], delete_all: bool,
 
     article = parse_markdown_file(file)
 
-    tracked = find_tracked_article(article.canonical_url, file, article.title)
+    tracked = find_tracked_article(article, file)
 
     if not article.canonical_url and tracked is None:
         if json_output:
@@ -4610,7 +4620,7 @@ def archive(file: str, json_output: bool):
 
     article = parse_markdown_file(file)
 
-    tracked = find_tracked_article(article.canonical_url, file, article.title)
+    tracked = find_tracked_article(article, file)
 
     if not article.canonical_url and tracked is None:
         if json_output:
@@ -4664,7 +4674,7 @@ def unarchive(file: str, json_output: bool):
 
     article = parse_markdown_file(file)
 
-    tracked = find_tracked_article(article.canonical_url, file, article.title)
+    tracked = find_tracked_article(article, file)
 
     if not article.canonical_url and tracked is None:
         if json_output:

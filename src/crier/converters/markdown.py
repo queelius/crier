@@ -13,6 +13,7 @@ from ..config import (
     get_site_base_url,
     get_site_root,
     infer_canonical_url,
+    infer_canonical_url_2_1,
     is_hugo_permalinks_enabled,
 )
 from ._links import resolve_relative_links as resolve_relative_links
@@ -62,13 +63,18 @@ def parse_front_matter(content: str) -> tuple[dict[str, Any], str]:
     return {}, content.strip()
 
 
-def read_source(path: str | Path) -> str:
-    """Read a content file as UTF-8, with or without a byte order mark.
+_BYTE_ORDER_MARK = "\ufeff"
 
-    Files in another encoding still open where the system's own encoding reads them.
-    """
+
+def read_source(path: str | Path) -> str:
+    """Read a content file as UTF-8, with or without a byte order mark."""
+    return _read(path).removeprefix(_BYTE_ORDER_MARK)
+
+
+def _read(path: str | Path) -> str:
+    """Files in another encoding still open where the system's own encoding reads them."""
     try:
-        return Path(path).read_text(encoding="utf-8-sig")
+        return Path(path).read_text(encoding="utf-8")
     except UnicodeDecodeError:
         return Path(path).read_text()
 
@@ -92,6 +98,34 @@ def hugo_page_url(path: Path, base_url: str | None) -> tuple[str | None, str | N
     return find_page_url(path, site_root, base_url)
 
 
+def _earlier_url(path: Path, front_matter: dict[str, Any], base_url: str | None) -> str | None:
+    """The address that crier 2.1 gave a page with this front matter."""
+    canonical_url = front_matter.get("canonical_url")
+    if canonical_url:
+        return str(canonical_url) if str(canonical_url).strip() else None
+    content_root = _find_content_root(path)
+    if not base_url or not content_root:
+        return None
+    return infer_canonical_url_2_1(path, _inference_root(content_root), base_url, front_matter)
+
+
+def _find_content_root(path: Path) -> Path | None:
+    """Find the configured content path that holds this file.
+
+    Relative content paths count from the project root, not the current directory.
+    """
+    for content_path in get_content_paths() or ():
+        root = (get_project_root() / content_path).resolve()
+        if path.resolve().is_relative_to(root):
+            return root
+    return None
+
+
+def _inference_root(content_root: Path) -> Path:
+    """Keep the section in the URL: content/post/slug/ -> /post/slug/."""
+    return content_root.parent if content_root.name != "content" else content_root
+
+
 def _parse_toml(toml_str: str) -> dict[str, Any]:
     """Parse TOML consistently on every supported Python version."""
     try:
@@ -109,9 +143,8 @@ def parse_markdown_file(
     """Parse a markdown file into an Article.
 
     Extracts front matter and body content. If canonical_url is not in front matter
-    and site_base_url is configured, asks Hugo for the page's address when
-    hugo_permalinks is on, and otherwise infers it from the file path using Hugo
-    conventions.
+    and site_base_url is configured, infers it from the file path using Hugo
+    conventions, or asks Hugo itself when hugo_permalinks is on.
 
     Args:
         path: Path to the markdown file
@@ -119,9 +152,9 @@ def parse_markdown_file(
         base_url: Site base URL for URL inference (optional, uses config if not provided)
     """
     path = Path(path)
-    content = read_source(path)
+    content = _read(path)
 
-    front_matter, body = parse_front_matter(content)
+    front_matter, body = parse_front_matter(content.removeprefix(_BYTE_ORDER_MARK))
 
     # Extract common fields from front matter
     title = _as_text(front_matter.get("title", path.stem))
@@ -138,37 +171,22 @@ def parse_markdown_file(
     if content_root is not None:
         content_root = Path(content_root)
 
+    hugo_problem = None
     if not canonical_url:
-        canonical_url, _ = hugo_page_url(path, base_url)
+        canonical_url, hugo_problem = hugo_page_url(path, base_url)
 
-    # Infer canonical_url if not present and we have config
-    if not canonical_url:
-        # Get content_root from config if not provided
-        if content_root is None:
-            content_paths = get_content_paths()
-            if content_paths:
-                project_root = get_project_root()
-                # Try each content path to find one that contains this file.
-                # Resolve relative content paths against project_root so we
-                # don't depend on the caller's current working directory.
-                for cp in content_paths:
-                    cp_path = Path(cp)
-                    if not cp_path.is_absolute():
-                        cp_path = project_root / cp_path
-                    cp_path = cp_path.resolve()
-                    try:
-                        path.resolve().relative_to(cp_path)
-                        content_root = cp_path
-                        break
-                    except ValueError:
-                        continue
-
-        # Infer URL if we have both base_url and content_root.
-        # Use the parent of content_root so the section name (e.g., "post")
-        # is preserved in the URL: content/post/slug/ -> /post/slug/
+    # Infer canonical_url if not present and we have config. Not when Hugo should have
+    # given it: a post known by its real address would look new under a guessed one.
+    if not canonical_url and not hugo_problem:
+        content_root = content_root or _find_content_root(path)
         if base_url and content_root:
-            inference_root = content_root.parent if content_root.name != "content" else content_root
-            canonical_url = infer_canonical_url(path, inference_root, base_url, front_matter)
+            canonical_url = infer_canonical_url(
+                path, _inference_root(content_root), base_url, front_matter
+            )
+
+    # crier 2.1 saw no front matter after a byte order mark
+    seen_by_2_1 = {} if content.startswith(_BYTE_ORDER_MARK) else front_matter
+    earlier_url = _earlier_url(path, seen_by_2_1, base_url)
 
     # Handle tags as list or comma-separated string
     if isinstance(raw_tags, list):
@@ -192,4 +210,5 @@ def parse_markdown_file(
         canonical_url=canonical_url,
         published=published,
         cover_image=cover_image,
+        earlier_url=earlier_url if earlier_url != canonical_url else None,
     )

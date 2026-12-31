@@ -95,7 +95,7 @@ def find_page_url(page: Path, site_root: Path, base_url: str) -> tuple[str | Non
         listing = _listings[key] = _read_listing(site_root, base_url)
         if listing.error:
             logger.warning(
-                "hugo_permalinks: %s. Using addresses guessed from file paths.", listing.error
+                "hugo_permalinks: %s. Posts have no address until this is fixed.", listing.error
             )
     if listing.error:
         return None, listing.error

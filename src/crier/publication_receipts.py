@@ -55,6 +55,8 @@ def save_receipt(receipt: PublicationReceipt) -> None:
     path = _path(receipt.source_file, receipt.platform)
     path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
     payload = asdict(receipt)
+    if receipt.article.earlier_url is None:
+        del payload["article"]["earlier_url"]  # crier 2.1 does not know this field
     payload["version"] = 1
     payload["kind"] = "thread" if isinstance(receipt.result, ThreadPublishResult) else "single"
     fd, temporary = tempfile.mkstemp(dir=path.parent, prefix=".receipt-", suffix=".json")

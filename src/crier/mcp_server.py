@@ -674,8 +674,9 @@ def crier_publish(
 
     from .checker import check_file, publish_notices
     from .config import get_check_overrides, get_site_base_url
-    from .registry import is_file_published, is_published
+    from .registry import find_tracked_article, is_published
     canonical = article.canonical_url
+    tracked = find_tracked_article(article, resolved)
     preview = {
         "file": str(resolved),
         "title": article.title,
@@ -683,8 +684,7 @@ def crier_publish(
         "canonical_url": canonical,
         "is_rewrite": is_rewritten,
         "body_length": len(article.body) if article.body else 0,
-        "already_published": bool(canonical and is_published(canonical, platform))
-        or is_file_published(resolved, article.title, platform),
+        "already_published": tracked is not None and is_published(tracked, platform),
         "unrecorded_publication": (
             {"article_id": unrecorded.article_id, "url": unrecorded.url} if unrecorded else None
         ),
