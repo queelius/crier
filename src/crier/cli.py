@@ -46,7 +46,6 @@ from .registry import (
     get_article_by_file,
     get_failures,
     get_platform_publications,
-    get_recorded_address,
     get_registry_path,
     infer_section,
     is_published,
@@ -1193,7 +1192,7 @@ def publish(file: str, platform_args: tuple[str, ...], profile_name: str | None,
                     # Record to registry
                     mode_id = "import" if getattr(result, 'is_import_mode', False) else "manual"
                     record_publication(
-                        canonical_url=article.canonical_url,
+                        canonical_url=article.identity,
                         platform=platform_name,
                         article_id=mode_id,
                         url=post_url or None,
@@ -1203,7 +1202,6 @@ def publish(file: str, platform_args: tuple[str, ...], profile_name: str | None,
                         rewritten=is_rewritten,
                         rewrite_author=rewrite_author if is_rewritten else None,
                         posted_content=posted_content if is_rewritten else None,
-                        earlier_url=article.earlier_url,
                     )
 
                     is_import = getattr(result, 'is_import_mode', False)
@@ -1259,15 +1257,14 @@ def publish(file: str, platform_args: tuple[str, ...], profile_name: str | None,
                 "id": None,
             })
             # Record failure in registry for retry tracking
-            if article.canonical_url:
+            if article.identity:
                 record_failure(
-                    canonical_url=article.canonical_url,
+                    canonical_url=article.identity,
                     platform=platform_name,
                     error_msg=str(e),
                     title=article.title,
                     source_file=Path(file).resolve(),
                     typed_path=file,
-                    earlier_url=article.earlier_url,
                 )
 
     # Calculate summary
@@ -1306,7 +1303,7 @@ def publish(file: str, platform_args: tuple[str, ...], profile_name: str | None,
             "command": "publish",
             "file": file,
             "title": article.title,
-            "canonical_url": article.canonical_url,
+            "canonical_url": article.identity,
             "results": json_results,
             "skipped": skipped_platforms if batch else [],
             "summary": {
@@ -3053,7 +3050,7 @@ def audit(path: str | None, platform_filter: tuple[str, ...], profile_name: str 
             fail_count += 1
             continue
 
-        if not article.canonical_url:
+        if not article.identity:
             if not silent:
                 console.print(
                     f"[yellow]⚠ {_plain(item.title[:30])}: Missing canonical_url[/yellow]"
@@ -3458,15 +3455,10 @@ def _find_record(file: str) -> tuple[str, dict[str, Any]] | None:
     """Find the registry entry for a content file, as (key, entry)."""
     try:
         slug = find_tracked_article(parse_markdown_file(file), file)
-    except Exception:  # noqa: BLE001 — an unreadable file has no address to look for
+    except Exception:  # noqa: BLE001 — an unreadable file has no identity to look for
         slug = None
-    tracked = get_article(slug) if slug is not None else None
-    by_path = get_article_by_file(Path(file).resolve())
-    # A file used again for another article can have several entries.
-    if tracked and (not by_path or tracked["source_file"] == by_path[1]["source_file"]):
-        return tracked["canonical_url"] or slug, tracked
-    # Earlier versions stored some paths as they were typed.
-    return by_path or get_article_by_file(file)
+    entry = get_article(slug) if slug is not None else None
+    return (entry["canonical_url"] or slug, entry) if entry else get_article_by_file(file)
 
 
 @cli.command()
@@ -3489,10 +3481,14 @@ def status(file: str | None, show_all: bool, verbose: bool):
             console.print("[dim]This file hasn't been published with crier yet.[/dim]")
             return
 
-        canonical_url, article_data = result
+        address, article_data = result
+        try:
+            address = parse_markdown_file(file).canonical_url or address
+        except Exception:  # noqa: BLE001 — what is stored will do for an unreadable file
+            pass
 
         console.print(f"\n[bold]Publication Status: {article_data.get('title', file)}[/bold]")
-        console.print(f"[dim]Canonical: {canonical_url}[/dim]")
+        console.print(f"[dim]Canonical: {address}[/dim]")
 
         console.print()
 
@@ -3739,7 +3735,7 @@ def register(file: str, platform_name: str, url: str | None, article_id: str | N
     """
     article = parse_markdown_file(file)
 
-    if not article.canonical_url:
+    if not article.identity:
         console.print("[red]Error: Missing canonical_url in front matter[/red]")
         console.print()
         console.print("[dim]Fix: Add to your file's YAML front matter:[/dim]")
@@ -3757,14 +3753,13 @@ def register(file: str, platform_name: str, url: str | None, article_id: str | N
             return
 
     record_publication(
-        canonical_url=article.canonical_url,
+        canonical_url=article.identity,
         platform=platform_name,
         article_id=article_id or "manual",
         url=url,
         title=article.title,
         source_file=Path(file).resolve(),
         typed_path=file,
-        earlier_url=article.earlier_url,
     )
 
     console.print(f"[green]✓ Registered {file} as published to {platform_name}[/green]")
@@ -3788,7 +3783,7 @@ def unregister(file: str, platform_name: str):
     article = parse_markdown_file(file)
 
     tracked = find_tracked_article(article, file)
-    if not article.canonical_url and tracked is None:
+    if not article.identity and tracked is None:
         console.print("[red]Error: Missing canonical_url in front matter[/red]")
         console.print("[dim]This file is not tracked in the registry.[/dim]")
         return
@@ -3832,9 +3827,10 @@ def link(file: str, url: str | None):
 
     article = parse_markdown_file(file)
     title = article.title
+    shown_url = url or article.canonical_url
 
     if not url:
-        url = get_recorded_address(article.canonical_url, article.earlier_url)
+        url = article.identity
         if not url:
             console.print("[red]Error: No canonical URL provided and none found in front matter.[/red]")
             console.print()
@@ -3870,7 +3866,7 @@ def link(file: str, url: str | None):
 
     if is_update:
         console.print(f"[green]Linked {file} to existing entry.[/green]")
-        console.print(f"  [dim]URL:[/dim]     {url}")
+        console.print(f"  [dim]URL:[/dim]     {shown_url}")
         if old_source and old_source not in (str(file_path), source_file):
             console.print(f"  [dim]Old file:[/dim] {old_source}")
         console.print(f"  [dim]New file:[/dim] {file_path}")
@@ -3879,7 +3875,7 @@ def link(file: str, url: str | None):
             console.print(f"  [dim]Section:[/dim]  {section}")
     else:
         console.print(f"[green]Created new registry entry for {file}.[/green]")
-        console.print(f"  [dim]URL:[/dim]     {url}")
+        console.print(f"  [dim]URL:[/dim]     {shown_url}")
         console.print(f"  [dim]File:[/dim]    {file_path}")
         console.print(f"  [dim]Slug:[/dim]    {slug}")
         if title:
@@ -4332,7 +4328,7 @@ def delete(file: str, platform_args: tuple[str, ...], delete_all: bool,
 
     tracked = find_tracked_article(article, file)
 
-    if not article.canonical_url and tracked is None:
+    if not article.identity and tracked is None:
         if json_output:
             print(json_module.dumps({
                 "success": False,
@@ -4596,7 +4592,7 @@ def archive(file: str, json_output: bool):
 
     tracked = find_tracked_article(article, file)
 
-    if not article.canonical_url and tracked is None:
+    if not article.identity and tracked is None:
         if json_output:
             print(json_module.dumps({
                 "success": False,
@@ -4650,7 +4646,7 @@ def unarchive(file: str, json_output: bool):
 
     tracked = find_tracked_article(article, file)
 
-    if not article.canonical_url and tracked is None:
+    if not article.identity and tracked is None:
         if json_output:
             print(json_module.dumps({
                 "success": False,
@@ -4818,7 +4814,7 @@ def stats(file: str | None, platforms: tuple[str, ...], refresh: bool,
     if file:
         article = parse_markdown_file(file)
         result = _find_record(file)
-        if not article.canonical_url and not result:
+        if not article.identity and not result:
             if json_output:
                 print(json_module.dumps({
                 "success": False,

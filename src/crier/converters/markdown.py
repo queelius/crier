@@ -1,6 +1,10 @@
 """Markdown parsing utilities."""
 
+import locale
+import logging
 import re
+from collections.abc import Callable
+from functools import lru_cache
 from pathlib import Path
 from typing import Any
 
@@ -13,10 +17,12 @@ from ..config import (
     get_site_base_url,
     get_site_root,
     infer_canonical_url,
-    infer_canonical_url_2_1,
+    infer_link,
     is_hugo_permalinks_enabled,
 )
 from ._links import resolve_relative_links as resolve_relative_links
+
+logger = logging.getLogger(__name__)
 
 
 def parse_front_matter(content: str) -> tuple[dict[str, Any], str]:
@@ -63,20 +69,24 @@ def parse_front_matter(content: str) -> tuple[dict[str, Any], str]:
     return {}, content.strip()
 
 
-_BYTE_ORDER_MARK = "\ufeff"
-
-
 def read_source(path: str | Path) -> str:
     """Read a content file as UTF-8, with or without a byte order mark."""
-    return _read(path).removeprefix(_BYTE_ORDER_MARK)
+    return _read(path)[0]
 
 
-def _read(path: str | Path) -> str:
-    """Files in another encoding still open where the system's own encoding reads them."""
+def _read(path: str | Path) -> tuple[str, str]:
+    """Return a file's text, and the text as crier 2.1 saw it.
+
+    2.1 used the system's encoding and kept a byte order mark, which hid the front
+    matter. Files that are not UTF-8 still open where the system's encoding reads them.
+    """
     try:
-        return Path(path).read_text(encoding="utf-8")
+        text = Path(path).read_text(encoding="utf-8")
     except UnicodeDecodeError:
-        return Path(path).read_text()
+        text = Path(path).read_text()
+        return text, text
+    seen_by_2_1 = text.encode().decode(locale.getpreferredencoding(False), "replace")
+    return text.removeprefix("\ufeff"), seen_by_2_1
 
 
 def _as_text(value: Any) -> str | None:
@@ -103,15 +113,13 @@ def hugo_page_url(path: Path, base_url: str | None) -> tuple[str | None, str | N
     return find_page_url(path, site_root, base_url)
 
 
-def _earlier_url(path: Path, front_matter: dict[str, Any], base_url: str | None) -> str | None:
-    """The address that crier 2.1 gave a page with this front matter."""
-    canonical_url = front_matter.get("canonical_url")
-    if canonical_url:
-        return str(canonical_url) if str(canonical_url).strip() else None
-    content_root = _find_content_root(path)
-    if not base_url or not content_root:
-        return None
-    return infer_canonical_url_2_1(path, _inference_root(content_root), base_url, front_matter)
+@lru_cache(maxsize=None)
+def _warn_about_guess(page: Path, reason: str, link: str | None) -> None:
+    """Say once for each page that its link may be wrong."""
+    logger.warning(
+        "%s: Hugo gave no address for this page (%s). Its link is guessed from the file: %s",
+        page, reason, link or "none",
+    )
 
 
 def _find_content_root(path: Path) -> Path | None:
@@ -124,11 +132,6 @@ def _find_content_root(path: Path) -> Path | None:
         if path.resolve().is_relative_to(root):
             return root
     return None
-
-
-def _inference_root(content_root: Path) -> Path:
-    """Keep the section in the URL: content/post/slug/ -> /post/slug/."""
-    return content_root.parent if content_root.name != "content" else content_root
 
 
 def _parse_toml(toml_str: str) -> dict[str, Any]:
@@ -148,8 +151,9 @@ def parse_markdown_file(
     """Parse a markdown file into an Article.
 
     Extracts front matter and body content. If canonical_url is not in front matter
-    and site_base_url is configured, infers it from the file path using Hugo
-    conventions, or asks Hugo itself when hugo_permalinks is on.
+    and site_base_url is configured, infers it from the file path using Hugo conventions,
+    or asks Hugo itself when hugo_permalinks is on. The article's identity, by which the
+    registry knows it, depends on neither Hugo nor corrections of the link.
 
     Args:
         path: Path to the markdown file
@@ -157,17 +161,14 @@ def parse_markdown_file(
         base_url: Site base URL for URL inference (optional, uses config if not provided)
     """
     path = Path(path)
-    content = _read(path)
+    content, seen_by_2_1 = _read(path)
 
-    front_matter, body = parse_front_matter(content.removeprefix(_BYTE_ORDER_MARK))
+    front_matter, body = parse_front_matter(content)
 
     # Extract common fields from front matter
     title = _as_text(front_matter.get("title", path.stem))
     description = _as_text(front_matter.get("description"))
     raw_tags = front_matter.get("tags", [])
-    canonical_url = front_matter.get("canonical_url")
-    if isinstance(canonical_url, str) and not canonical_url.strip():
-        canonical_url = None
     published = front_matter.get("published", True)
     cover_image = front_matter.get("cover_image") or front_matter.get("image")
 
@@ -176,22 +177,27 @@ def parse_markdown_file(
     if content_root is not None:
         content_root = Path(content_root)
 
-    hugo_problem = None
-    if not canonical_url:
-        canonical_url, hugo_problem = hugo_page_url(path, base_url)
+    def inferred(infer: Callable[..., str], values: dict[str, Any]) -> str | None:
+        root = content_root or _find_content_root(path)
+        if not base_url or not root:
+            return None
+        # Keep the section in the URL: content/post/slug/ -> /post/slug/
+        return infer(path, root if root.name == "content" else root.parent, base_url, values)
 
-    # Infer canonical_url if not present and we have config. Not when Hugo should have
-    # given it: a post known by its real address would look new under a guessed one.
-    if not canonical_url and not hugo_problem:
-        content_root = content_root or _find_content_root(path)
-        if base_url and content_root:
-            canonical_url = infer_canonical_url(
-                path, _inference_root(content_root), base_url, front_matter
-            )
+    # The registry knows the page by the address that crier 2.1 gave it.
+    if seen_by_2_1 == content:
+        values_in_2_1 = front_matter
+    else:
+        values_in_2_1, _ = parse_front_matter(seen_by_2_1)
+    identity = values_in_2_1.get("canonical_url") or inferred(infer_canonical_url, values_in_2_1)
 
-    # crier 2.1 saw no front matter after a byte order mark
-    seen_by_2_1 = {} if content.startswith(_BYTE_ORDER_MARK) else front_matter
-    earlier_url = _earlier_url(path, seen_by_2_1, base_url)
+    # Readers get the page's real address.
+    link = front_matter.get("canonical_url")
+    if not link or not str(link).strip():
+        link, hugo_problem = hugo_page_url(path, base_url)
+        link = link or inferred(infer_link, front_matter)
+        if hugo_problem:
+            _warn_about_guess(path, hugo_problem, link)
 
     # Handle tags as list or comma-separated string
     if isinstance(raw_tags, list):
@@ -205,15 +211,15 @@ def parse_markdown_file(
     # Resolve relative links to absolute URLs using site_base_url
     # This ensures links work correctly when cross-posted to other platforms
     if base_url:
-        body = resolve_relative_links(body, base_url, page_url=canonical_url)
+        body = resolve_relative_links(body, base_url, page_url=link)
 
     return Article(
         title=title,
         body=body,
         description=description,
         tags=tags,
-        canonical_url=canonical_url,
+        canonical_url=link,
         published=published,
         cover_image=cover_image,
-        earlier_url=earlier_url if earlier_url != canonical_url else None,
+        identity=str(identity) if identity else None,
     )

@@ -9,15 +9,12 @@ from __future__ import annotations
 
 import csv
 import io
-import logging
 import os
 import shutil
 import subprocess
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
-
-logger = logging.getLogger(__name__)
 
 # Bulk commands parse every file several times; a long-lived MCP server must
 # still notice edits. A listing is reused briefly, and never for a page that
@@ -93,10 +90,6 @@ def find_page_url(page: Path, site_root: Path, base_url: str) -> tuple[str | Non
     listing = _listings.get(key)
     if listing is None or not listing.is_current(page):
         listing = _listings[key] = _read_listing(site_root, base_url)
-        if listing.error:
-            logger.warning(
-                "hugo_permalinks: %s. Posts have no address until this is fixed.", listing.error
-            )
     if listing.error:
         return None, listing.error
     urls = listing.urls.get(page, set())

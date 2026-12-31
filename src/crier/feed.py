@@ -71,7 +71,7 @@ def generate_feed(
 
     for item in items:
         fe = fg.add_entry(order="append")
-        fe.id(item["url"])
+        fe.id(item["id"])
         fe.title(item["title"])
         fe.link(href=item["url"])
 
@@ -133,7 +133,7 @@ def _collect_items(
             # (a page bundle is named by its folder, not by index.md)
             is_bundle = file_path.stem in ("index", "_index")
             name = file_path.resolve().parent.name if is_bundle else file_path.stem
-            url = article.canonical_url or f"{site_url}/{name}/"
+            by_name = f"{site_url}/{name}/"
 
             # Build description: use front matter description or truncate body
             description = article.description
@@ -142,7 +142,8 @@ def _collect_items(
 
             items.append({
                 "title": article.title,
-                "url": url,
+                "id": article.identity or by_name,  # a new id would show the entry again
+                "url": article.canonical_url or by_name,
                 "date": content_date,
                 "description": description,
                 "tags": article.tags or [],

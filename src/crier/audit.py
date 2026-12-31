@@ -5,7 +5,7 @@ from pathlib import Path
 from typing import Iterable
 
 from .converters import parse_markdown_file
-from .registry import find_tracked_article, is_archived, is_published
+from .registry import find_tracked_article, identity_of, is_archived, is_published
 
 
 @dataclass(frozen=True)
@@ -77,5 +77,5 @@ def audit_content(files: Iterable[str | Path], platforms: Iterable[str]) -> Audi
             platform for platform in targets
             if tracked is not None and is_published(tracked, platform)
         )
-        rows.append(AuditFile(path, article.title, article.canonical_url, published_on))
+        rows.append(AuditFile(path, article.title, identity_of(article), published_on))
     return AuditReport(tuple(rows), targets)

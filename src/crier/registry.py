@@ -228,58 +228,40 @@ def _ensure_unique_slug(conn: sqlite3.Connection, slug: str) -> str:
     return slug
 
 
-def _slug_by_address(conn: sqlite3.Connection, canonical_url: str | None) -> str | None:
-    if not canonical_url:
-        return None
-    row = conn.execute(
-        "SELECT slug FROM articles WHERE canonical_url = ?", (canonical_url,)
-    ).fetchone()
-    return row["slug"] if row else None
-
-
 def _find_by_path(conn: sqlite3.Connection, path: str | Path) -> sqlite3.Row | None:
     return conn.execute(
         "SELECT * FROM articles WHERE source_file = ?", (str(path),)
     ).fetchone()
 
 
-def get_recorded_address(canonical_url: str | None, earlier_url: str | None) -> str | None:
-    """Return the address under which the registry has a page, or canonical_url.
-
-    2.2 computes a better address than 2.1 for some files. An entry that 2.1 made keeps
-    the address it has, so the file is found under it, also by 2.1.
-    """
-    conn = get_connection()
-    if _slug_by_address(conn, canonical_url) is not None:
-        return canonical_url
-    return earlier_url if _slug_by_address(conn, earlier_url) is not None else canonical_url
+def identity_of(article: "Article") -> str | None:
+    """The address by which the registry knows an article."""
+    # Objects made for crier 2.1 have only canonical_url.
+    return getattr(article, "identity", article.canonical_url)
 
 
 def find_tracked_article(article: "Article", source_file: str | Path) -> str | None:
     """Return the slug of the entry for a content file, or None.
 
-    Two addresses decide, as in 2.1: the same address is the same post, and another
-    address is another post, even in the same file with the same title. Only when one
-    of the two is missing do the full path and the title decide.
+    The identity decides, as in 2.1. Only when the file or the entry has none do the full
+    path and the title decide.
     """
     conn = get_connection()
-    # Objects made for crier 2.1 have no earlier_url.
-    address = get_recorded_address(article.canonical_url, getattr(article, "earlier_url", None))
-    slug = _slug_by_address(conn, address)
-    if slug is not None:
+    identity = identity_of(article)
+    if identity and (slug := _resolve_slug(conn, identity)):
         return slug
     rows = conn.execute(
         "SELECT slug, canonical_url FROM articles WHERE source_file = ? AND title = ?",
         (str(Path(source_file).resolve()), article.title),
     )
     return next(
-        (row["slug"] for row in rows if not _are_different(address, row["canonical_url"])), None
+        (row["slug"] for row in rows if not _are_different(identity, row["canonical_url"])), None
     )
 
 
-def _are_different(address: str | None, other: str | None) -> bool:
-    """Whether both addresses exist and differ. Some earlier entries have a blank one."""
-    return bool(address and other and other.strip()) and address != other
+def _are_different(identity: str | None, other: str | None) -> bool:
+    """Whether both exist and differ. Some earlier entries have an empty one."""
+    return bool(identity and other) and identity != other
 
 
 def get_or_create_slug(
@@ -487,17 +469,14 @@ def record_publication(
     rewritten: bool = False,
     rewrite_author: str | None = None,
     posted_content: str | None = None,
-    earlier_url: str | None = None,
     typed_path: str | Path | None = None,
 ) -> None:
     """Record a successful publication to the registry.
 
-    Without an ``article_id`` the post still counts as published. An entry under
-    ``earlier_url`` (see ``Article``) is the same page. For ``typed_path``, see
-    ``get_or_create_slug``.
+    Without an ``article_id`` the post still counts as published. ``canonical_url`` is the
+    article's identity. For ``typed_path``, see ``get_or_create_slug``.
     """
     conn = get_connection()
-    canonical_url = get_recorded_address(canonical_url, earlier_url)
 
     slug = get_or_create_slug(
         title=title or "untitled",
@@ -543,11 +522,9 @@ def record_thread_publication(
     rewritten: bool = False,
     rewrite_author: str | None = None,
     posted_content: str | None = None,
-    earlier_url: str | None = None,
 ) -> None:
     """Record a thread publication to the registry."""
     conn = get_connection()
-    canonical_url = get_recorded_address(canonical_url, earlier_url)
 
     slug = get_or_create_slug(
         title=title or "untitled",
@@ -588,12 +565,10 @@ def record_failure(
     error_msg: str,
     title: str | None = None,
     source_file: str | Path | None = None,
-    earlier_url: str | None = None,
     typed_path: str | Path | None = None,
 ) -> None:
     """Record a failed publication attempt."""
     conn = get_connection()
-    canonical_url = get_recorded_address(canonical_url, earlier_url)
 
     slug = get_or_create_slug(
         title=title or "untitled",
@@ -671,7 +646,7 @@ def get_article_by_file(file_path: str | Path) -> tuple[str, dict[str, Any]] | N
     Backward compat: returns canonical_url as the key.
     """
     conn = get_connection()
-    row = _find_by_path(conn, Path(file_path).resolve()) or _find_by_path(conn, file_path)
+    row = _find_by_path(conn, file_path)
     if not row:
         return None
 

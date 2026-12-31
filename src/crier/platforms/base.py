@@ -57,9 +57,14 @@ class Article:
     platform_id: str | None = None
     url: str | None = None
 
-    # The address that crier 2.1 computed for the page, when it was another one.
-    # The registry may have the post under it.
-    earlier_url: str | None = None
+    # What the registry knows the page by: always the address that crier 2.1 gave it.
+    # canonical_url is the link for readers, which may be corrected. Without an
+    # identity of its own, a page is known by its link.
+    identity: str | None = ...  # type: ignore[assignment]
+
+    def __post_init__(self) -> None:
+        if self.identity is ...:
+            self.identity = self.canonical_url
 
 
 @dataclass

@@ -9,7 +9,7 @@ import yaml
 from crier.audit import audit_content
 from crier.checker import check_file
 from crier.converters import parse_markdown_file
-from crier.registry import record_publication
+from crier.publishing import PublishRequest, publish_and_record
 
 pytestmark = pytest.mark.skipif(os.name == "nt", reason="the stand-in is a shell script")
 
@@ -59,11 +59,9 @@ def test_hugo_decides_the_address_only_when_asked(site, tmp_path):
     assert parse_markdown_file(site()).canonical_url == "https://e.com/blog/post/a/"
     assert not ran.exists()
 
-    record_publication("https://e.com/blog/post/a/", "devto", "1", None, title="Before")
     page = site(hugo_permalinks=True)
     assert parse_markdown_file(page).canonical_url == "https://e.com/blog/2024/a/"
     assert setup_findings(page) == []
-    assert audit_content([page], ["devto"]).missing == ()  # sent before the setting was on
 
 
 @pytest.mark.parametrize(
@@ -71,14 +69,42 @@ def test_hugo_decides_the_address_only_when_asked(site, tmp_path):
     [None, "echo broken config >&2; exit 1", "echo not a listing", "echo path,permalink"],
     ids=["not-installed", "fails", "other-output", "page-missing"],
 )
-def test_without_an_answer_there_is_no_address_and_the_check_says_so(site, tmp_path, script):
-    """A guess would make posts sent under Hugo's address look new, and send them again."""
+def test_without_an_answer_the_path_decides_and_crier_says_so(site, tmp_path, script, caplog):
     if script:
         install_hugo(tmp_path / "bin", script)
     page = site(hugo_permalinks=True)
-    assert parse_markdown_file(page).canonical_url is None
+    assert parse_markdown_file(page).canonical_url == "https://e.com/blog/post/a/"
+    assert str(page) in caplog.text
     report = check_file(page, ["devto"])
     assert report.passed and len(setup_findings(page)) == 1
+
+
+BY_TITLE = """while read -r key value; do [ "$key" = title: ] && title=$value; done < "$4/content/post/a.md"
+echo path,permalink; echo "content/post/a.md,${HUGO_BASEURL}$title/\""""
+
+
+@pytest.mark.parametrize("sent_with_hugo", [True, False])
+def test_what_hugo_says_never_makes_a_sent_post_look_new(
+    sent_with_hugo, recording_platform, site, tmp_path
+):
+    install_hugo(tmp_path / "bin", BY_TITLE)
+    page = site(hugo_permalinks=sent_with_hugo)
+    assert publish_and_record(PublishRequest(page, "test_platform")).success
+    path = "A" if sent_with_hugo else "post/a"
+    assert recording_platform.articles[0].canonical_url == f"https://e.com/blog/{path}/"
+
+    def is_sent():
+        return audit_content([page], ["test_platform"]).missing == ()
+
+    site(hugo_permalinks=not sent_with_hugo)
+    assert is_sent()
+    site(hugo_permalinks=True)
+    page.write_text(page.read_text().replace("title: A", "title: B"))
+    assert parse_markdown_file(page).canonical_url == "https://e.com/blog/B/"
+    assert is_sent()
+    install_hugo(tmp_path / "bin", "exit 1")
+    page.write_text(page.read_text().replace("title: B", "title: C"))
+    assert is_sent()
 
 
 def test_a_hugo_program_in_the_content_folder_is_never_run(site, monkeypatch):
@@ -86,5 +112,5 @@ def test_a_hugo_program_in_the_content_folder_is_never_run(site, monkeypatch):
     ran = install_hugo(page.parent, LISTING)
     monkeypatch.chdir(page.parent)
     monkeypatch.setenv("PATH", ".")
-    assert parse_markdown_file(page).canonical_url is None
+    assert parse_markdown_file(page).canonical_url == "https://e.com/blog/post/a/"
     assert not ran.exists()

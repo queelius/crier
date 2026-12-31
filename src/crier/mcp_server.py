@@ -509,7 +509,7 @@ def crier_search(
                     "date": content_date.isoformat() if content_date else None,
                     "tags": article.tags or [],
                     "description": article.description,
-                    "canonical_url": article.canonical_url,
+                    "canonical_url": article.identity,
                     "words": len(article.body.split()) if article.body else 0,
                 })
         except Exception:
@@ -675,24 +675,26 @@ def crier_publish(
 
     from .checker import check_before_publish, publish_notices
     from .registry import find_tracked_article, is_published
-    canonical = article.canonical_url
     tracked = find_tracked_article(article, resolved)
+    report = check_before_publish(resolved, [platform])
+    notices = [r.message for r in report.results if r.check_name == "hugo-permalinks"]
+    if problem:
+        notices.append(problem)
+    elif not is_rewritten:
+        notices += publish_notices(report)
     preview = {
         "file": str(resolved),
         "title": article.title,
         "platform": platform,
-        "canonical_url": canonical,
+        "canonical_url": article.identity,
+        "link": article.canonical_url,
         "is_rewrite": is_rewritten,
         "body_length": len(article.body) if article.body else 0,
         "already_published": tracked is not None and is_published(tracked, platform),
         "unrecorded_publication": (
             {"article_id": unrecorded.article_id, "url": unrecorded.url} if unrecorded else None
         ),
-        "notices": (
-            [problem] if problem
-            else [] if is_rewritten
-            else publish_notices(check_before_publish(resolved, [platform]))
-        ),
+        "notices": notices,
     }
 
     if dry_run:

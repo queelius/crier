@@ -12,6 +12,7 @@ from crier.audit import audit_content
 from crier.campaign import build_plan
 from crier.cli import cli
 from crier.config import get_config_path
+from crier.platforms import PLATFORMS
 from crier.platforms.base import PublishResult
 from crier.publishing import PublishRequest, publish_and_record
 
@@ -43,13 +44,12 @@ def unsent(*posts: Path) -> list[Path]:
     "front_matters",
     [
         ('title: First\ncanonical_url: ""', 'title: Second\ncanonical_url: ""'),
-        ('title: First\ncanonical_url: "  "', 'title: Second\ncanonical_url: "  "'),
         ("title: 1984", "title: 2026-01-02"),
         ("title: 日本語の記事", "title: 別の記事"),
         ('title: "🎉"', 'title: "🚀"'),
         ("title: Same", "title: Same"),
     ],
-    ids=["empty-address", "blank-address", "unquoted-title", "cjk", "emoji", "same-title"],
+    ids=["empty-address", "unquoted-title", "cjk", "emoji", "same-title"],
 )
 def test_two_awkward_posts_are_both_recorded(front_matters, recording_platform, tmp_registry):
     """Regression (issue #4): the second post with an empty address broke a unique index."""
@@ -101,29 +101,51 @@ def test_articles_that_share_a_path_ending_and_a_title_stay_apart(
 
 
 @pytest.mark.parametrize(
-    ("page", "address_in_2_1"),
+    ("page", "identity", "link"),
     [
-        ("---\nurl: /2012/x.html\n", "https://e.com/2012/x.html/"),
-        ("---\nurl: https://e.com/x/\n", "https://e.com/https://e.com/x/"),
-        ("---\nurl: https://other.org/x\n", "https://e.com/https://other.org/x/"),
-        ("---\nurl: /\n", "https://e.com//"),
-        ("\ufeff---\nslug: x\n", "https://e.com/post/a/"),
+        ("---\n", "https://e.com/post/a/", "https://e.com/post/a/"),
+        ("---\nslug: x\n", "https://e.com/post/x/", "https://e.com/post/x/"),
+        ("---\nurl: /x.html\n", "https://e.com/x.html/", "https://e.com/x.html"),
+        ("---\nurl: /\n", "https://e.com//", "https://e.com/"),
+        ("---\nurl: https://e.com/x/\n", "https://e.com/https://e.com/x/", "https://e.com/x/"),
+        ("---\nurl: https://o.org/x\n", "https://e.com/https://o.org/x/", "https://e.com/post/a/"),
+        ('---\ncanonical_url: "  "\n', "  ", "https://e.com/post/a/"),
+        ("\ufeff---\nslug: x\n", "https://e.com/post/a/", "https://e.com/post/x/"),
     ],
-    ids=["html", "own-site", "other-site", "home", "byte-order-mark"],
+    ids=["path", "slug", "html", "home", "own-site", "other-site", "blank", "byte-order-mark"],
 )
-def test_post_sent_under_its_2_1_address_is_not_sent_again(
-    page, address_in_2_1, recording_platform, tmp_registry
+def test_posts_of_earlier_versions_are_not_sent_again(
+    page, identity, link, recording_platform, tmp_registry, monkeypatch
 ):
-    """The title was edited since, so only the address can tell."""
+    """Only the address that 2.1 stored tells what was sent, whatever link readers now get.
+
+    2.0 sent the page to another platform, and stored the address of its path.
+    """
+    other = type("Other", (recording_platform,), {"name": "other"})
+    monkeypatch.setitem(PLATFORMS, "other", other)
+    monkeypatch.setenv("CRIER_OTHER_API_KEY", "test-secret")
     configure(site_base_url="https://e.com", content_paths=["content"])
     post = write_post(tmp_registry, "post/a.md", "")
-    registry.record_publication(
-        address_in_2_1, PLATFORM, "1", None, title="Before", source_file=post
-    )
-    post.write_text(f"{page}title: After\n---\nBody.", encoding="utf-8")
+    post.write_text(f"{page}title: Edited since\n---\nBody.", encoding="utf-8")
+    path_address = "https://e.com/post/a/"
+    registry.record_publication(identity, PLATFORM, "1", None, title="A", source_file=post)
+    registry.record_publication(path_address, "other", "1", None, title="A", source_file="a.md")
+
+    def audit():
+        recording_platform.articles.clear()
+        result = CliRunner().invoke(
+            cli, ["audit", "--to", PLATFORM, "--to", "other", "--publish", "--yes"]
+        )
+        assert result.exit_code == 0, result.output
+        return [article.canonical_url for article in recording_platform.articles]
+
+    # 2.1 did not find what 2.0 stored under another address.
     assert unsent(post) == []
-    assert publish_and_record(PublishRequest(post, PLATFORM)).success
-    assert len(registry.get_all_articles()) == 1
+    assert audit() == ([] if identity == path_address else [link])
+    assert audit() == []
+    registry.remove_publication(identity, "other")
+    registry.set_archived(identity)
+    assert audit() == []
 
 
 def test_file_used_again_for_a_new_article_is_sent(recording_platform, tmp_registry):

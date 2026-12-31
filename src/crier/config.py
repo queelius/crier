@@ -371,16 +371,6 @@ def set_boolean_setting(key: str, value: bool) -> None:
     _save_global_value(key, value)
 
 
-def _host(url: str) -> str | None:
-    """Host of an absolute http(s) URL, without ``www.``; None for anything else."""
-    try:
-        parts = urlsplit(url)
-        host = parts.hostname if parts.scheme in ("http", "https") else None
-    except ValueError:
-        return None
-    return host.removeprefix("www.") if host else None
-
-
 def infer_canonical_url(
     file_path: Path,
     content_root: Path,
@@ -403,45 +393,20 @@ def infer_canonical_url(
     - content/post/slug/index.md -> /post/slug/
     - content/papers/name/index.md -> /papers/name/
     - content/about/_index.md -> /about/
-    - front matter ``url: /x/y/`` -> /x/y/ (``url: /x.html`` -> /x.html)
+    - front matter ``url: /x/y/`` -> /x/y/
     - front matter ``slug: s`` on content/post/2025-01-04-x/index.md -> /post/s/
       (a section's _index.md keeps its path)
 
-    An absolute ``url`` on the site's own host is already the page's address. One
-    on another host is where a link post points, so the path decides.
+    Site-level ``[permalinks]`` patterns are not modelled.
 
-    Site-level ``[permalinks]`` patterns are not modelled here; see ``crier.hugo``.
+    The registry knows posts by this address, so it must never change, not even where
+    it is wrong. Correct what readers get in ``infer_link``.
     """
     front_matter = front_matter or {}
-    explicit_url = str(front_matter.get("url") or "").strip()
-    if url_host := _host(explicit_url):
-        if url_host == _host(base_url):
-            return explicit_url
-    elif explicit_url:
-        path = explicit_url.strip("/")
-        names_a_file = path.lower().endswith((".html", ".htm"))
-        return f"{base_url}/{path}" + ("" if names_a_file or not path else "/")
-
-    url_path = _url_path(file_path, content_root, front_matter)
-    return f"{base_url}/{url_path}/" if url_path else f"{base_url}/"
-
-
-def infer_canonical_url_2_1(
-    file_path: Path, content_root: Path, base_url: str, front_matter: dict[str, Any]
-) -> str:
-    """Infer the canonical URL as crier 2.1 did, only to find posts it recorded.
-
-    It joined any ``url`` to the site's address and always added a slash, as in
-    ``https://e.com/x.html/``.
-    """
     explicit_url = front_matter.get("url")
     if explicit_url:
         return f"{base_url}/{str(explicit_url).strip('/')}/"
-    return f"{base_url}/{_url_path(file_path, content_root, front_matter)}/"
 
-
-def _url_path(file_path: Path, content_root: Path, front_matter: dict[str, Any]) -> str:
-    """The page's path on the site, from its place under content_root and its ``slug``."""
     file_path = Path(file_path).resolve()
     content_root = Path(content_root).resolve()
 
@@ -450,7 +415,7 @@ def _url_path(file_path: Path, content_root: Path, front_matter: dict[str, Any])
         rel_path = file_path.relative_to(content_root)
     except ValueError:
         # File not under content_root, can't infer
-        return file_path.stem
+        return f"{base_url}/{file_path.stem}/"
 
     # Convert path to URL:
     # content/post/2025-01-04-slug/index.md -> post/2025-01-04-slug/
@@ -468,7 +433,37 @@ def _url_path(file_path: Path, content_root: Path, front_matter: dict[str, Any])
     if slug and parts and not is_section:
         parts[-1] = str(slug).strip("/")
 
-    return "/".join(parts)
+    url_path = "/".join(parts)
+    return f"{base_url}/{url_path}/"
+
+
+def _host(url: str) -> str | None:
+    """Host of an absolute http(s) URL, without ``www.``; None for anything else."""
+    try:
+        parts = urlsplit(url)
+        host = parts.hostname if parts.scheme in ("http", "https") else None
+    except ValueError:
+        return None
+    return host.removeprefix("www.") if host else None
+
+
+def infer_link(
+    file_path: Path, content_root: Path, base_url: str, front_matter: dict[str, Any]
+) -> str:
+    """Infer the page's address for readers: ``infer_canonical_url``, corrected.
+
+    An absolute ``url`` on the site's own host is already the address. One on another
+    host is where a link post points, so the path decides. ``url: /x.html`` gets no
+    slash at the end, and ``url: /`` only one.
+    """
+    url = str(front_matter.get("url") or "").strip()
+    if host := _host(url):
+        if host == _host(base_url):
+            return url
+        url = ""
+    link = infer_canonical_url(file_path, content_root, base_url, {**front_matter, "url": url})
+    names_a_file = url.rstrip("/").lower().endswith((".html", ".htm"))
+    return link[:-1] if names_a_file or link.endswith("//") else link
 
 
 # Default file extensions for content discovery

@@ -534,7 +534,7 @@ def check_file(
             results.append(CheckResult(
                 severity=sev,
                 check_name="hugo-permalinks",
-                message=f"No address, because Hugo did not give one: {problem}",
+                message=f"Address guessed from the file path, not from Hugo: {problem}",
             ))
 
     return CheckReport(file=str(file_path), results=results)
@@ -565,8 +565,5 @@ _NOTICES["other-relative-links"] = _NOTICES["broken-relative-links"]
 
 def publish_notices(report: CheckReport) -> list[str]:
     """What a person should know before posting, each once, naming the setting that helps."""
-    notices = (
-        r.message if r.check_name == "hugo-permalinks" else _NOTICES.get(r.check_name)
-        for r in report.results
-    )
+    notices = (_NOTICES.get(r.check_name) for r in report.results)
     return list(dict.fromkeys(notice for notice in notices if notice))

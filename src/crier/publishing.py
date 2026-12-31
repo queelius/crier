@@ -379,11 +379,10 @@ def record_outcome(outcome: PublishOutcome) -> PublishOutcome:
     source = str(outcome.request.source_file) if outcome.request else None
     platform = outcome.request.platform if outcome.request else outcome.result.platform
     identity = {
-        "canonical_url": article.canonical_url,
+        "canonical_url": article.identity,
         "platform": platform,
         "title": article.title,
         "source_file": source,
-        "earlier_url": article.earlier_url,
     }
     try:
         if not outcome.result.success:
