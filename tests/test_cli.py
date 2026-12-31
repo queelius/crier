@@ -2808,8 +2808,7 @@ Atom feed content.
         assert "Atom Post" in result.output
 
     @patch("crier.feed.get_site_base_url", return_value="https://example.com")
-    @patch("crier.cli.console")
-    def test_feed_output_file(self, mock_console, mock_base_url, runner, mock_config_and_registry):
+    def test_feed_output_file(self, mock_base_url, runner, mock_config_and_registry):
         """Use --output flag, verify file written."""
         posts_dir = mock_config_and_registry["posts_dir"]
         (posts_dir / "post1.md").write_text("""\

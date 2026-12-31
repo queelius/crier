@@ -22,6 +22,7 @@ After upgrading, run `crier audit` without `--publish` first. It shows what an a
 - Find tracked posts by relative path in `status`, `stats` and `delete`, and allow `delete`, `stats`, `archive` and `unregister` for tracked posts without a canonical URL.
 - Read UTF-8 files with a byte order mark, and read UTF-8 on Windows.
 - Name posts such as `my-post/index.md` by their folder in feeds, when they have no canonical URL. All of them were called `index`. These posts get new feed ids, so feed readers may show them once more.
+- `crier feed` prints its messages instead of crashing when it writes to a file, finds no content or has no site address.
 
 Validation: 1,578 tests passed on Python 3.10, and 1,574 on Python 3.14 with 4 skipped because the Nostr extra does not install there. The unmodified 2.1.1 test suite passed on both. Registries created by 1.0.0, 2.0.2 and 2.1.1 opened without losing rows. Lint and distribution builds passed.
 

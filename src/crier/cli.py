@@ -72,6 +72,7 @@ from .utils import (
 )
 
 console = Console()
+error_console = Console(stderr=True)
 
 
 def _plain(text: object) -> str:
@@ -5291,7 +5292,7 @@ def feed(path: str | None, output_file: str | None, feed_format: str,
     files = _find_content_files(path)
 
     if not files:
-        console.print("[yellow]No content files found.[/yellow]", err=True)
+        error_console.print("[yellow]No content files found.[/yellow]")
         raise SystemExit(1)
 
     # Parse date filters
@@ -5319,12 +5320,12 @@ def feed(path: str | None, output_file: str | None, feed_format: str,
             until=until,
         )
     except ValueError as e:
-        console.print(f"[red]Error: {e}[/red]", err=True)
+        error_console.print(f"[red]Error: {e}[/red]")
         raise SystemExit(1)
 
     if output_file:
         Path(output_file).write_text(xml)
-        console.print(f"[green]Feed written to {output_file}[/green]", err=True)
+        error_console.print(f"[green]Feed written to {output_file}[/green]")
     else:
         click.echo(xml)
 
