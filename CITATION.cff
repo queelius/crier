@@ -6,8 +6,8 @@ abstract: >-
   platforms including dev.to, Hashnode, Medium, Ghost, WordPress,
   Bluesky, Mastodon, and more.
 type: software
-version: "0.9.1"
-date-released: "2026-01-30"
+version: "2.2.0"
+date-released: "2026-12-31"
 license: MIT
 repository-code: "https://github.com/queelius/crier"
 url: "https://pypi.org/project/crier/"
