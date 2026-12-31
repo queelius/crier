@@ -60,7 +60,7 @@ All automated API publishing runs through one pipeline with typed inputs (`Publi
 
 ### Platforms (`platforms/`)
 
-- `base.py` defines the abstract `Platform` (`publish`, `update`, `list_articles`, `get_article`; optional `delete`, `get_stats`, `publish_thread`), the result dataclasses, capability attributes (`is_short_form`, `max_content_length`, `supports_delete`, `supports_stats`, `supports_threads`, `thread_max_posts`), and `retry_request()` (exponential backoff, `Retry-After`, retryable vs non-retryable status codes). HTTP adapters use `self.retry_request()`, never `requests.*` directly.
+- `base.py` defines the abstract `Platform` (`publish`, `update`, `list_articles`, `get_article`; optional `delete`, `get_stats`, `publish_thread`), the result dataclasses, capability attributes (`is_short_form`, `max_content_length`, `appends_canonical_url`, `supports_delete`, `supports_stats`, `supports_threads`, `thread_max_posts`), and `retry_request()` (exponential backoff, `Retry-After`, retryable vs non-retryable status codes). HTTP adapters use `self.retry_request()`, never `requests.*` directly.
 - Discovery: `_discover_package_platforms()` scans the package and `_discover_user_platforms()` loads `~/.config/crier/platforms/*.py` (user plugins override built-ins; broken plugins warn instead of crashing). Files starting with `_` are skipped, which is how shared bases stay unregistered. `PLATFORMS` maps name to class; there is no hardcoded registration list.
 - `_fediverse.py`: `FediversePlatform` implements the Mastodon-compatible REST API; `mastodon.py` and `pleroma.py` are ~30-line subclasses. Akkoma or GoToSocial would be the same shape.
 - `nostr.py`: Schnorr-signed kind-1 notes over websockets via the optional `[nostr]` extra (import deferred to publish/delete). No listing or update; delete is best-effort NIP-09. It does not use `retry_request`.
@@ -104,7 +104,7 @@ Violating these causes regressions that are not visible from any single file.
 ## Adding a Platform
 
 1. Create `platforms/<name>.py` subclassing `Platform`, or `FediversePlatform` for a Mastodon-compatible server (override only `name`, `description`, `max_content_length`, `default_instance`).
-2. Set the capability attributes and implement `publish`, `update`, `list_articles`, `get_article`, plus any of `delete`, `get_stats`, `publish_thread`.
+2. Set the capability attributes (`appends_canonical_url = True` if a rewrite gets the link appended, so automatic rewrites leave room for it) and implement `publish`, `update`, `list_articles`, `get_article`, plus any of `delete`, `get_stats`, `publish_thread`.
 3. Use `self.retry_request()` for HTTP and return result objects.
 4. Override `list_articles_snapshot()` to return `complete=True` only if the adapter genuinely exhausted pagination; that is what enables reconcile deletions for it.
 5. Add the API-key format to README.md and update the expected count and name set in `tests/test_plugin_discovery.py`. No registration code is needed.

@@ -153,7 +153,6 @@ class TestRewriteMaxLength:
 
     def test_non_appending_platform_full_budget(self):
         """Platforms that don't append the URL keep the full limit."""
-        platform = DevTo("k")  # long-form, appends_canonical_url=False
         # DevTo has no limit; use a hypothetical limited non-appender instead
         class Limited(Platform):
             name = "limited"
@@ -186,13 +185,6 @@ class TestRewriteMaxLength:
         assert platform.rewrite_max_length(
             Article(title="t", body="x", canonical_url=None)
         ) == 300
-
-    def test_url_already_in_body_not_double_counted(self):
-        """A rewrite that already contains the URL isn't penalised."""
-        platform = Bluesky("handle:pw")
-        url = "https://example.com/blog/some-post"
-        article = Article(title="t", body="x " + url, canonical_url=url)
-        assert platform.rewrite_max_length(article) == 300
 
     def test_limit_smaller_than_url_floored_at_one(self):
         """Even a tiny limit never yields a non-positive budget."""

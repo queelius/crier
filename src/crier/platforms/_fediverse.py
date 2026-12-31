@@ -53,6 +53,7 @@ class FediversePlatform(Platform):
     """
 
     is_short_form: bool = True
+    appends_canonical_url: bool = True
     supports_threads: bool = True
     supports_stats: bool = True
     api_key_url: str | None = None  # Instance-specific; subclasses may override

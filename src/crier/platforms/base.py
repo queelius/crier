@@ -108,6 +108,8 @@ class Platform(ABC):
     #: Short-form platforms append the canonical URL to rewritten posts
     #: (see ``_append_canonical_url``). Auto-rewrites must reserve room for it.
     appends_canonical_url: bool = False
+    #: What goes between a rewritten post and the appended URL.
+    canonical_url_separator: str = "\n\n"
     # Request timeout in seconds
     timeout: int = 30
     # Max retries for transient failures (429, 502, 503, 504, ConnectionError)
@@ -139,7 +141,7 @@ class Platform(ABC):
         ``max_content_length`` characters and the URL is appended afterwards,
         the final post exceeds the platform limit and the content-length check
         fails. Returning a reduced budget lets the rewrite leave room for the
-        URL.
+        URL. A URL in the original body does not count: the rewrite may drop it.
 
         Subclasses that append the URL should set ``appends_canonical_url``.
         Returns ``None`` when the platform has no character limit.
@@ -148,13 +150,8 @@ class Platform(ABC):
             return None
 
         budget = self.max_content_length
-        if (
-            self.appends_canonical_url
-            and article.canonical_url
-            and article.canonical_url not in (article.body or "")
-        ):
-            # Reserve room for the "\n\n" separator plus the URL itself.
-            budget -= len(article.canonical_url) + 2
+        if self.appends_canonical_url and article.canonical_url:
+            budget -= len(self.canonical_url_separator) + len(article.canonical_url)
 
         # Guard against limits smaller than a canonical URL.
         return max(budget, 1)
@@ -182,7 +179,7 @@ class Platform(ABC):
         the link back to the canonical source is included.
         """
         if article.canonical_url and article.canonical_url not in text:
-            return f"{text}\n\n{article.canonical_url}"
+            return f"{text}{self.canonical_url_separator}{article.canonical_url}"
         return text
 
     def retry_request(

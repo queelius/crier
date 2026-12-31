@@ -880,7 +880,17 @@ def publish(file: str, platform_args: tuple[str, ...], profile_name: str | None,
             else:
                 platform_cls = get_platform(platform_name)
                 platform = platform_cls(api_key or "dry-run")
-                max_len = platform.rewrite_max_length(article)
+
+                # Only rewrites get the link appended, and a supplied rewrite
+                # may already contain it.
+                if is_rewritten:
+                    needs_link = (article.canonical_url or "") not in article.body
+                else:
+                    needs_link = auto_rewrite
+                max_len = (
+                    platform.rewrite_max_length(article)
+                    if needs_link else platform.max_content_length
+                )
 
                 # Check if auto-rewrite would be triggered
                 if auto_rewrite and llm_provider and max_len and len(article.body) > max_len:

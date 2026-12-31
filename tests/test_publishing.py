@@ -1,5 +1,7 @@
 from unittest.mock import MagicMock, patch
 
+import pytest
+
 from crier.platforms.base import Article, PublishResult
 from crier.publishing import PublishOutcome, prepare_publish, publish_one
 from crier.rewrite import AutoRewriteResult
@@ -281,6 +283,38 @@ def test_auto_rewrite_runs_once_and_preserves_explicit_attribution(recording_pla
     assert recording_platform.articles[0].body == 'Short text.'
     assert outcome.rewrite_author == 'Alex'
     assert provider.rewrite.call_count == 1
+
+
+@pytest.mark.parametrize(
+    ("platform", "key"),
+    [
+        ("bluesky", "h.example:pw"),
+        ("pleroma", "social.example:token"),
+        ("telegram", "123:abc:@channel"),
+    ],
+)
+def test_full_length_auto_rewrite_still_fits_with_the_link(
+    platform, key, tmp_registry, mock_env_api_key, monkeypatch
+):
+    """The link in the original body says nothing about the rewrite, which may drop it."""
+    from crier.llm.provider import RewriteResult
+    from crier.publishing import PublishRequest, RewriteOptions, publish_and_record
+    link = 'https://example.com/post/some-article/'
+    md = tmp_registry / 'auto.md'
+    md.write_text(f'---\ntitle: Auto\ncanonical_url: {link}\n---\nSee {link}. ' + 'Long. ' * 1000)
+    mock_env_api_key(platform, key)
+    provider = MagicMock(model='unit')
+    provider.rewrite.side_effect = lambda **kw: RewriteResult('x' * kw['max_chars'], 'unit')
+    remote = MagicMock(status_code=200)
+    remote.json.return_value = {
+        'accessJwt': 'jwt', 'did': 'did:plc:x', 'uri': 'at://did:plc:x/app.bsky.feed.post/1',
+        'cid': 'cid', 'id': '1', 'ok': True, 'result': {'message_id': 1},
+    }
+    monkeypatch.setattr('crier.platforms.base.requests.post', lambda *a, **kw: remote)
+    outcome = publish_and_record(PublishRequest(md, platform, rewrite=RewriteOptions(
+        auto=True, provider=provider, retry_count=0, truncate=False)))
+    assert outcome.rewritten
+    assert outcome.success, outcome.error
 
 
 def test_explicit_zero_retry_and_false_truncate_override_defaults(recording_platform, tmp_path, monkeypatch):

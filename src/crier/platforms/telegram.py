@@ -18,6 +18,8 @@ class Telegram(Platform):
     name = "telegram"
     description = "Channel announcements"
     max_content_length = 4096  # Telegram message character limit
+    appends_canonical_url = True
+    canonical_url_separator = "\n\n🔗 "
     api_key_url = "https://t.me/BotFather"
 
     def __init__(self, api_key: str):
@@ -42,10 +44,7 @@ class Telegram(Platform):
         Otherwise constructs from title + description + URL + hashtags.
         """
         if article.is_rewrite:
-            text = article.body
-            if article.canonical_url and article.canonical_url not in text:
-                text = text + f"\n\n🔗 {article.canonical_url}"
-            return text
+            return self._append_canonical_url(article.body, article)
 
         parts = [f"*{article.title}*"]
 
