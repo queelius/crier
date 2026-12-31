@@ -6,7 +6,6 @@ No content hashes — change detection is dropped.
 """
 
 import json
-import logging
 import sqlite3
 from contextlib import closing
 from datetime import datetime, timezone
@@ -15,8 +14,7 @@ from typing import Any
 
 from slugify import slugify
 
-
-logger = logging.getLogger(__name__)
+from .legacy_registry import import_legacy_registries
 
 CURRENT_VERSION = 3
 
@@ -72,6 +70,14 @@ CREATE TABLE IF NOT EXISTS stats (
 CREATE TABLE IF NOT EXISTS schema_version (
     version INTEGER NOT NULL
 );
+
+-- What was already taken from the registry files of crier 1.x.
+CREATE TABLE IF NOT EXISTS legacy_files (sha256 TEXT PRIMARY KEY);
+CREATE TABLE IF NOT EXISTS legacy_entries (
+    canonical_url TEXT NOT NULL,
+    platform TEXT NOT NULL,
+    PRIMARY KEY (canonical_url, platform)
+);
 """
 
 
@@ -122,35 +128,8 @@ def get_connection(db_path: Path | str | None = None) -> sqlite3.Connection:
     _connection.row_factory = sqlite3.Row
     _connection_path = current_path
     _init_db(_connection)
-    _import_yaml_registry(path)
+    import_legacy_registries(_connection)
     return _connection
-
-
-def _import_yaml_registry(db_path: Path) -> None:
-    """Bring in the registry that crier 1.x kept in the project, once.
-
-    Without it, everything posted by crier 1.x would look unpublished. Like 1.x,
-    search from the current directory upward; the project's site_root counts too.
-    """
-    from .config import get_site_root
-
-    places = [Path.cwd(), *Path.cwd().parents]
-    if site_root := get_site_root():
-        places.append(site_root)
-    for place in places:
-        yaml_path = place / ".crier" / "registry.yaml"
-        if not yaml_path.is_file():
-            continue
-        try:
-            stats = migrate_yaml_to_sqlite(yaml_path, db_path)
-        except Exception as error:  # noqa: BLE001 — an old file must not block every command
-            logger.warning("Could not import the crier 1.x registry %s: %s", yaml_path, error)
-            continue
-        if stats["articles"]:
-            logger.warning(
-                "Imported %d article(s) from the crier 1.x registry %s. The file is now %s.",
-                stats["articles"], yaml_path, yaml_path.with_suffix(".yaml.bak").name,
-            )
 
 
 def reset_connection() -> None:
@@ -209,11 +188,11 @@ def _init_db(conn: sqlite3.Connection) -> None:
 def _repair_missing_ids(conn: sqlite3.Connection) -> None:
     """Mark posts that went out without an id as published.
 
-    A NULL platform_id means that nothing was ever posted, and such a row always
-    carries an error. Earlier versions also stored NULL when a platform accepted
-    a post but returned no id, so those posts looked unpublished.
+    Earlier versions stored NULL when a platform accepted a post but returned no id,
+    so those posts looked unpublished. Only the address of the post tells them from
+    a failure, or from a manual post that 2.0 recorded before anyone made it.
     """
-    broken = "platform_id IS NULL AND last_error IS NULL"
+    broken = "platform_id IS NULL AND url != ''"
     if conn.execute(f"SELECT 1 FROM publications WHERE {broken} LIMIT 1").fetchone():
         conn.execute(f"UPDATE publications SET platform_id = '' WHERE {broken}")
         conn.commit()
@@ -1109,15 +1088,8 @@ def migrate_yaml_to_sqlite(yaml_path: Path, db_path: Path | None = None) -> dict
             stats["skipped"] += 1
             continue
 
-        title = str(title)
-        # Newer versions may have recorded the same article already.
-        existing = conn.execute(
-            "SELECT slug FROM articles WHERE canonical_url = ?", (canonical_url,)
-        ).fetchone()
-        slug = (
-            existing["slug"] if existing
-            else _ensure_unique_slug(conn, make_slug(title) or "untitled")
-        )
+        slug = make_slug(title)
+        slug = _ensure_unique_slug(conn, slug)
 
         conn.execute(
             "INSERT OR IGNORE INTO articles (slug, title, canonical_url, source_file, section) "
@@ -1176,8 +1148,6 @@ def migrate_yaml_to_sqlite(yaml_path: Path, db_path: Path | None = None) -> dict
             stats["publications"] += 1
 
     conn.commit()
-    _repair_missing_ids(conn)
-    conn.close()
 
     # Rename old YAML file
     backup_path = yaml_path.with_suffix(".yaml.bak")

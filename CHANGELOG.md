@@ -5,8 +5,8 @@
 Existing settings, commands and files keep working. The two new settings are off by default.
 
 - Record every post that goes out, and recognize it later. Posts with an empty or blank `canonical_url`, an unquoted title such as `2026` or `2026-01-02`, a title without letters, or no id returned by the platform were posted but not recorded, or looked unpublished. Manual mode said "Recorded" for posts without a canonical URL but did not record them. Reported by mdouchin in issue #4.
-- Recognize a published post by its file and title when its canonical URL has changed or was never set, so an audit or campaign does not post it again. Rows that earlier versions stored without an id count as published again.
-- Import the `.crier/registry.yaml` of crier 1.x the first time crier runs in that project, and rename the file to `registry.yaml.bak`. Earlier 2.x versions ignored it, so posts made with 1.x looked unpublished.
+- Recognize a published post by its file and title when its canonical URL has changed or was never set, so an audit or campaign does not post it again. A post that an earlier version stored without an id counts as published if its address was stored.
+- Import the posts and archived articles in the `.crier/registry.yaml` of crier 1.x when crier runs in that project. Earlier 2.x versions ignored the file, so posts made with 1.x looked unpublished. The file is only read, never changed. What crier 2 has already recorded stays as it is, posts that 1.x adds later are imported too, and posts you unregister do not come back.
 - Leave room for the canonical URL when an LLM writes a short-form post. A rewrite that filled the limit was rejected once the link was added. Contributed by Kévin THÉRAGE in PR #3.
 - Say in every preview when a supplied rewrite is too long with its link: `publish --dry-run`, `--schedule`, `schedule run --dry-run`, `campaign run` and the MCP tools.
 - Add `drop_repeated_title`, which removes a first heading that repeats the title from posts to long-form platforms.

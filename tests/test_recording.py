@@ -91,35 +91,125 @@ def test_changed_address_does_not_make_a_sent_post_look_new(recording_platform, 
 
 
 def test_registry_without_ids_from_an_earlier_version_is_repaired(tmp_registry):
-    """Only failures may look unsent; an earlier version stored NULL for both."""
-    for name, error in (("sent", None), ("failed", "timeout")):
-        registry.record_publication(None, PLATFORM, "1", None, title=name)
+    """Only the address shows that a post without an id went out.
+
+    crier 2.0 also stored neither for a tweet that nobody had made yet, and such a
+    post must stay on the list.
+    """
+    rows = {
+        "sent": ("https://remote/1", None),
+        "unconfirmed": (None, None),
+        "failed": (None, "timeout"),
+    }
+    for name, (url, error) in rows.items():
+        registry.record_publication(None, PLATFORM, "1", url, title=name)
         with sqlite3.connect(tmp_registry / "crier.db") as db:
             db.execute(
                 "UPDATE publications SET platform_id = NULL, last_error = ? WHERE slug = ?",
                 (error, name),
             )
     registry.reset_connection()
-    assert registry.is_published("sent", PLATFORM)
-    assert not registry.is_published("failed", PLATFORM)
+    assert [name for name in rows if registry.is_published(name, PLATFORM)] == ["sent"]
 
 
-def test_crier_1_registry_is_imported_once(tmp_registry, monkeypatch):
-    """crier 2 looked only at its new database, so every 1.x post looked unsent."""
-    address = "https://e.com/a/"
-    post = write_post(tmp_registry, "a.md", f"title: A\ncanonical_url: {address}")
-    legacy = tmp_registry / ".crier" / "registry.yaml"
-    legacy.parent.mkdir()
-    entry = {"title": "A", "source_file": "content/a.md", "platforms": {PLATFORM: {"id": "1"}}}
-    legacy.write_text(yaml.safe_dump({"version": 2, "articles": {address: entry}}))
-    # The same article may have been recorded again since the upgrade.
-    registry.record_publication(address, "devto", "2", None, title="A", source_file=post)
-    monkeypatch.chdir(post.parent)
+class Crier1Project:
+    """A project whose posts were recorded by crier 1.x in ``.crier/registry.yaml``."""
 
+    def __init__(self, root: Path):
+        self.root = root
+        self.path = root / ".crier" / "registry.yaml"
+        self.path.parent.mkdir()
+        self.articles: dict = {}
+
+    def post(self, name: str, **entry) -> Path:
+        """Write a post that 1.x sent, or tried to send, to the test platform."""
+        address = self.address(name)
+        self.articles[address] = {
+            "title": name,
+            "source_file": f"content/{name}.md",
+            "platforms": {PLATFORM: entry or {"id": "1", "url": f"https://remote/{name}"}},
+        }
+        self.path.write_text(yaml.safe_dump({"version": 2, "articles": self.articles}))
+        return write_post(self.root, f"{name}.md", f"title: {name}\ncanonical_url: {address}")
+
+    @staticmethod
+    def address(name: str) -> str:
+        return f"https://e.com/{name}/"
+
+
+@pytest.fixture
+def crier_1(tmp_registry):
+    return Crier1Project(tmp_registry)
+
+
+def next_run():
+    """Every command opens the registry again."""
     registry.reset_connection()
-    assert unsent(post) == []
-    assert registry.is_published(address, "devto")
 
-    registry.remove_publication(address, PLATFORM)
-    registry.reset_connection()
-    assert unsent(post) == [post]
+
+def test_crier_1_posts_count_as_sent_and_the_file_is_only_read(crier_1, monkeypatch):
+    """Regression: the import renamed a file that Git or crier 1.x may still use."""
+    sent = crier_1.post("sent")
+    failed = crier_1.post("failed", last_error="timeout", last_error_at="2025-01-01T00:00:00Z")
+    before = crier_1.path.read_bytes()
+    monkeypatch.chdir(sent.parent)
+
+    next_run()
+    assert unsent(sent, failed) == [failed]
+    assert crier_1.path.read_bytes() == before
+    assert [path.name for path in crier_1.path.parent.iterdir()] == ["registry.yaml"]
+
+
+def test_crier_1_posts_removed_later_do_not_come_back(crier_1):
+    """crier 1.x may still add posts to the file after the first import."""
+    removed = crier_1.post("removed")
+    next_run()
+    result = CliRunner().invoke(cli, ["unregister", str(removed), "--platform", PLATFORM])
+    assert result.exit_code == 0
+    assert unsent(removed) == [removed]
+
+    next_run()
+    assert unsent(removed) == [removed]
+
+    added = crier_1.post("added")
+    next_run()
+    assert unsent(removed, added) == [removed]
+
+
+def test_database_wins_over_the_crier_1_registry(crier_1):
+    """Only a failed attempt gives way: 1.x shows that the post had gone out before."""
+    address = crier_1.address
+    registry.record_publication(address("again"), PLATFORM, "2", None, title="again")
+    registry.record_publication(address("deleted"), PLATFORM, "2", None, title="deleted")
+    registry.record_deletion(address("deleted"), PLATFORM)
+    registry.record_failure(address("retried"), PLATFORM, "duplicate", title="retried")
+
+    again, _, retried = (crier_1.post(name) for name in ("again", "deleted", "retried"))
+    next_run()
+    assert registry.get_publication_id(address("again"), PLATFORM) == "2"
+    assert registry.is_deleted(address("deleted"), PLATFORM)
+    assert unsent(again, retried) == []
+    assert registry.get_failures() == []
+
+
+@pytest.mark.parametrize(
+    "content",
+    [
+        b"articles: [",
+        b"- a list",
+        b"\xff\xfe\x00",
+        b"articles: {https://e.com/good/: {platforms: {devto: {id: 1}}}, https://e.com/b/: text}",
+        b"articles: {https://e.com/good/: {platforms: {devto: {id: 1}}}, "
+        b"https://e.com/b/: {platforms: {devto: {id: \"\\ud800\"}}}}",
+    ],
+    ids=["broken-yaml", "list", "not-text", "odd-article", "unstorable-id"],
+)
+def test_odd_crier_1_registry_blocks_nothing_and_leaves_nothing(crier_1, content):
+    crier_1.path.write_bytes(content)
+    next_run()
+    assert CliRunner().invoke(cli, ["status"]).exit_code == 0
+    assert registry.get_all_articles() == {}
+
+    fixed = crier_1.post("good")
+    next_run()
+    assert unsent(fixed) == []
