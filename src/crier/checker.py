@@ -8,7 +8,7 @@ from datetime import date, datetime
 from pathlib import Path
 from typing import Any
 
-from .converters.markdown import parse_front_matter, parse_markdown_file
+from .converters.markdown import parse_front_matter, parse_markdown_file, read_source
 from .platforms.base import Article
 
 
@@ -434,7 +434,7 @@ def check_file(
     file_path = Path(file_path)
 
     try:
-        content = file_path.read_text()
+        content = read_source(file_path)
     except UnicodeDecodeError:
         return CheckReport(
             file=str(file_path),

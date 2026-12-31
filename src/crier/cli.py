@@ -35,6 +35,7 @@ from .config import (
     set_profile,
 )
 from .converters import parse_markdown_file
+from .converters.markdown import read_source
 from .platforms import PLATFORMS, get_platform
 from .registry import (
     find_tracked_article,
@@ -668,8 +669,7 @@ def publish(file: str, platform_args: tuple[str, ...], profile_name: str | None,
     # consumes it. The scheduling branch below returns early, so reading
     # the file later would silently drop the rewrite from scheduled posts.
     if rewrite_file:
-        with open(rewrite_file) as f:
-            rewrite_content = f.read().strip()
+        rewrite_content = read_source(rewrite_file).strip()
 
     # Handle scheduling if --schedule is provided
     if schedule_time:

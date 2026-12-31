@@ -130,7 +130,10 @@ def _collect_items(
                 continue
 
             # Use canonical_url or construct from site_url
-            url = article.canonical_url or f"{site_url}/{file_path.stem}/"
+            # (a page bundle is named by its folder, not by index.md)
+            is_bundle = file_path.stem in ("index", "_index")
+            name = file_path.resolve().parent.name if is_bundle else file_path.stem
+            url = article.canonical_url or f"{site_url}/{name}/"
 
             # Build description: use front matter description or truncate body
             description = article.description

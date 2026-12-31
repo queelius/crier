@@ -132,9 +132,9 @@ def get_content_date(file_path: Path) -> datetime | None:
     Returns None if no date field or file can't be parsed.
     """
     try:
-        from .converters.markdown import parse_front_matter
+        from .converters.markdown import parse_front_matter, read_source
 
-        data, _ = parse_front_matter(Path(file_path).read_text(encoding="utf-8"))
+        data, _ = parse_front_matter(read_source(file_path))
         if not data or 'date' not in data:
             return None
 
@@ -164,9 +164,9 @@ def get_content_tags(file_path: Path) -> list[str]:
     Tags are normalized to lowercase for case-insensitive matching.
     """
     try:
-        from .converters.markdown import parse_front_matter
+        from .converters.markdown import parse_front_matter, read_source
 
-        data, _ = parse_front_matter(Path(file_path).read_text(encoding="utf-8"))
+        data, _ = parse_front_matter(read_source(file_path))
         if not data or 'tags' not in data:
             return []
 

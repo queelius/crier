@@ -60,6 +60,17 @@ def parse_front_matter(content: str) -> tuple[dict[str, Any], str]:
     return {}, content.strip()
 
 
+def read_source(path: str | Path) -> str:
+    """Read a content file as UTF-8, with or without a byte order mark.
+
+    Files in another encoding still open where the system's own encoding reads them.
+    """
+    try:
+        return Path(path).read_text(encoding="utf-8-sig")
+    except UnicodeDecodeError:
+        return Path(path).read_text()
+
+
 def _as_text(value: Any) -> str | None:
     """YAML reads an unquoted ``title: 1984`` or ``2026-01-02`` as a number or date."""
     return None if value is None else str(value)
@@ -91,7 +102,7 @@ def parse_markdown_file(
         base_url: Site base URL for URL inference (optional, uses config if not provided)
     """
     path = Path(path)
-    content = path.read_text()
+    content = read_source(path)
 
     front_matter, body = parse_front_matter(content)
 

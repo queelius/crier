@@ -562,3 +562,11 @@ def test_front_matter_url_as_canonical_address(tmp_path, monkeypatch, lines, exp
     md.write_text(f"---\ntitle: A\n{lines}\n---\nBody.")
 
     assert parse_markdown_file(md).canonical_url == expected
+
+
+def test_front_matter_is_read_from_a_file_with_a_byte_order_mark(tmp_path):
+    """Some Windows editors add one; the front matter was then posted as text."""
+    md = tmp_path / "a.md"
+    md.write_text("---\ntitle: Café\n---\nBody.", encoding="utf-8-sig")
+    article = parse_markdown_file(md)
+    assert (article.title, article.body) == ("Café", "Body.")
