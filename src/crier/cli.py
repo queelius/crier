@@ -691,6 +691,23 @@ def publish(file: str, platform_args: tuple[str, ...], profile_name: str | None,
                 console.print("  --schedule 'in 2 hours'")
             raise SystemExit(1)
 
+        from .publishing import (
+            PublishRequest,
+            RewriteOptions,
+            ThreadOptions,
+            preview_rewrite,
+        )
+
+        problems = {
+            platform_name: problem
+            for platform_name in platforms
+            if (problem := preview_rewrite(PublishRequest(
+                Path(file), platform_name,
+                rewrite=RewriteOptions(content=rewrite_content),
+                thread=ThreadOptions(thread, thread_style),
+            )))
+        }
+
         # Preview without persisting when --dry-run is set
         if dry_run:
             local_time = scheduled_dt.astimezone()
@@ -704,6 +721,7 @@ def publish(file: str, platform_args: tuple[str, ...], profile_name: str | None,
                     "platforms": list(platforms),
                     "scheduled_time": scheduled_dt.isoformat(),
                     "rewrite": rewrite_content,
+                    **({"problems": problems} if problems else {}),
                 }
                 print(json_module.dumps(output, indent=2, default=str))
             else:
@@ -712,6 +730,7 @@ def publish(file: str, platform_args: tuple[str, ...], profile_name: str | None,
                     console.print(f"  • {platform_name}")
                 if rewrite_content:
                     console.print(f"  [dim]rewrite: {len(rewrite_content)} chars[/dim]")
+                _print_schedule_problems(problems)
             return
 
         # Create scheduled posts for each platform
@@ -742,6 +761,7 @@ def publish(file: str, platform_args: tuple[str, ...], profile_name: str | None,
                 "file": file,
                 "posts": [p.to_dict() for p in scheduled_posts],
                 "scheduled_time": scheduled_dt.isoformat(),
+                **({"problems": problems} if problems else {}),
             }
             print(json_module.dumps(output, indent=2, default=str))
         else:
@@ -750,6 +770,7 @@ def publish(file: str, platform_args: tuple[str, ...], profile_name: str | None,
             console.print(f"[green]✓ Scheduled for {time_str}[/green]")
             for post in scheduled_posts:
                 console.print(f"  • {post.platform}: {post.id}")
+            _print_schedule_problems(problems)
             console.print()
             console.print("[dim]Run 'crier schedule list' to view scheduled posts.[/dim]")
             console.print(
@@ -883,25 +904,24 @@ def publish(file: str, platform_args: tuple[str, ...], profile_name: str | None,
             else:
                 platform_cls = get_platform(platform_name)
                 platform = platform_cls(api_key or "dry-run")
-
-                # Only rewrites get the link appended, and a supplied rewrite
-                # may already contain it.
-                if is_rewritten:
-                    needs_link = (article.canonical_url or "") not in article.body
-                else:
-                    needs_link = auto_rewrite
-                max_len = (
-                    platform.rewrite_max_length(article)
-                    if needs_link else platform.max_content_length
-                )
+                max_len = platform.max_content_length
+                length = len(article.body)
+                if manual or is_manual_mode_key(api_key):
+                    length = len(platform.format_for_manual(article))
+                elif is_rewritten:  # Count what is posted, including the link
+                    length = platform.rewrite_length(article)
 
                 # Check if auto-rewrite would be triggered
-                if auto_rewrite and llm_provider and max_len and len(article.body) > max_len:
+                if (
+                    auto_rewrite and llm_provider and not is_rewritten
+                    and max_len and length > max_len
+                ):
                     platform_table.add_row(
                         platform_name,
                         "[yellow]⚙ Needs rewrite[/yellow]",
-                        f"Content too long ({len(article.body)} > {max_len})"
+                        f"Content too long ({length} > {max_len})"
                     )
+                    max_len = platform.rewrite_max_length(article)
                     # Generate actual rewrite preview
                     try:
                         console.print(
@@ -923,11 +943,21 @@ def publish(file: str, platform_args: tuple[str, ...], profile_name: str | None,
                         }
                     except LLMProviderError as e:
                         rewrite_previews[platform_name] = {"error": str(e)}
-                elif max_len and len(article.body) > max_len:
+                elif thread and platform.supports_threads:
+                    platform_table.add_row(
+                        platform_name,
+                        "[green]✓ Ready[/green]",
+                        "Would publish as a thread if it needs more than one post"
+                    )
+                elif max_len and length > max_len:
+                    advice = (
+                        f"shorten the rewrite by {length - max_len}, link included"
+                        if is_rewritten else "use --rewrite or --auto-rewrite"
+                    )
                     platform_table.add_row(
                         platform_name,
                         "[red]✗ Content too long[/red]",
-                        f"{len(article.body)} > {max_len} chars (use --rewrite or --auto-rewrite)"
+                        f"{length} > {max_len} chars ({advice})"
                     )
                 else:
                     platform_table.add_row(
@@ -3354,6 +3384,12 @@ def check(files: tuple[str, ...], platform_args: tuple[str, ...], check_all: boo
         sys.exit(2)  # Partial failure
 
 
+def _print_schedule_problems(problems: dict[str, str]) -> None:
+    """Say now which scheduled rewrites would fail when their time comes."""
+    for platform_name, problem in problems.items():
+        console.print(f"  [red]✗ {platform_name} would fail: {problem}[/red]")
+
+
 def _find_record(file: str) -> tuple[str, dict[str, Any]] | None:
     """Find the registry entry for a content file, as (key, entry)."""
     if by_file := get_article_by_file(file):
@@ -3962,7 +3998,19 @@ def schedule_run(dry_run: bool, json_output: bool):
 
     if dry_run:
         # Preview only: no claim, no mutation
+        from .publishing import PublishRequest, RewriteOptions, ThreadOptions, preview_rewrite
+        from .scheduler import resolve_scheduled_source
+
         due_posts = get_due_posts()
+        problems = {
+            post.id: problem
+            for post in due_posts
+            if (problem := preview_rewrite(PublishRequest(
+                resolve_scheduled_source(post.file_path), post.platform,
+                rewrite=RewriteOptions(content=post.rewrite),
+                thread=ThreadOptions(post.thread, post.thread_style),
+            )))
+        }
         if not due_posts:
             if json_output:
                 print(json_module.dumps(
@@ -3978,12 +4026,15 @@ def schedule_run(dry_run: bool, json_output: bool):
                     f"  • {post.file_path} → {post.platform}"
                     f" (scheduled: {post.scheduled_time})"
                 )
+                if post.id in problems:
+                    console.print(f"    [red]✗ would fail: {problems[post.id]}[/red]")
             console.print(f"\n[dim]{len(due_posts)} post(s) would be published.[/dim]")
         else:
             output = {
                 "command": "schedule run",
                 "dry_run": True,
                 "due": [p.to_dict() for p in due_posts],
+                **({"problems": problems} if problems else {}),
             }
             print(json_module.dumps(output, indent=2, default=str))
         return
@@ -4152,6 +4203,7 @@ def campaign_run(name, apply_changes, max_cells, json_output):
             "skipped": summary.skipped,
             "needs_rewrite": summary.needs_rewrite,
             "pending": summary.pending,
+            "problems": summary.problems,
         }, indent=2))
     elif apply_changes:
         console.print(
@@ -4170,6 +4222,8 @@ def campaign_run(name, apply_changes, max_cells, json_output):
                 "[yellow]Fill empty rewrite fields in the manifest "
                 "before --apply.[/yellow]"
             )
+        for problem in summary.problems:
+            console.print(f"[red]✗ Would fail: {problem}[/red]")
         console.print("[dim]Run with --apply to publish.[/dim]")
 
     if summary.failed > 0:

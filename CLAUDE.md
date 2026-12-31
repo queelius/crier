@@ -46,7 +46,7 @@ Supporting modules: `audit.py` (typed content audit matrix and archive policy), 
 
 All automated API publishing runs through one pipeline with typed inputs (`PublishRequest`, `RewriteOptions`, `ThreadOptions`):
 
-1. `prepare_request(request, source_article=None)` resolves mode and API key, parses the source (or uses a supplied snapshot), applies a supplied rewrite or calls the LLM, and splits threads. It never publishes or records; problems come back on `PublishPlan.error`.
+1. `prepare_request(request, source_article=None)` (or `preview_rewrite(request)`, for previews of work that runs later) resolves mode and API key, parses the source (or uses a supplied snapshot), applies a supplied rewrite or calls the LLM, and splits threads. It never publishes or records; problems come back on `PublishPlan.error`.
 2. `execute_plan(plan)` sends exactly the prepared article or thread and converts adapter exceptions into a failed result.
 3. `record_outcome(outcome)` owns every registry effect (success, thread, or failure row) and is a no-op on terminal states, so an outcome is recorded at most once.
 
@@ -56,7 +56,7 @@ All automated API publishing runs through one pipeline with typed inputs (`Publi
 
 - **Recording failure after a remote success** writes a recovery receipt (`publication_receipts.py`, a JSON file under `.<db name>.recovery/` beside the registry DB; no credentials). `audit --retry` replays it to repair the registry without reposting. A corrupt receipt raises `UnreadableReceipt` (a `ValueError`) and blocks remote retry; a receipt older than a newer failure is ignored. MCP is fenced the same way: step 1 reports any receipt as `preview.unrecorded_publication`, and `execute_or_recover` records from it (`PublishOutcome.recovered`) instead of publishing again. MCP has no failure row to compare, so any receipt counts there. Campaign cells become `published_unrecorded` (skipped by later runs); schedules stay terminal `published` with the error attached.
 - **`awaiting_confirmation`** (manual/import platforms) is not a successful write. Only the interactive CLI performs manual confirmation; automated callers report the required manual action.
-- **Rewrite attribution precedence:** explicit author, then `llm:<model>` for an actual LLM rewrite, then the configured default for supplied rewrite text. A supplied rewrite over the platform limit is rejected at preparation.
+- **Rewrite attribution precedence:** explicit author, then `llm:<model>` for an actual LLM rewrite, then the configured default for supplied rewrite text. A supplied rewrite over the platform limit, counting the link (`Platform.rewrite_length`), is rejected at preparation.
 
 ### Platforms (`platforms/`)
 

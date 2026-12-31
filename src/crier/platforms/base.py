@@ -156,6 +156,12 @@ class Platform(ABC):
         # Guard against limits smaller than a canonical URL.
         return max(budget, 1)
 
+    def rewrite_length(self, article: Article) -> int:
+        """Length of the post that a rewritten ``article`` becomes, link included."""
+        if self.appends_canonical_url:
+            return len(self._append_canonical_url(article.body, article))
+        return len(article.body)
+
     def _check_content_length(self, content: str) -> str | None:
         """Check if content exceeds platform limit.
 

@@ -356,7 +356,7 @@ crier audit --sample 5 --since 1m --only-api --long-form
 
 ## Important Rules
 
-1. **Crier appends the canonical URL** to short-form posts automatically. Don't include it in your rewrite text.
+1. **Crier appends the canonical URL** to short-form posts automatically. Don't include it in your rewrite text, but leave room for it: the link counts toward the limit. Every preview (`--dry-run`, `--schedule`, `crier campaign run`) says when a rewrite is too long with its link.
 
 2. **DevTo tags are auto-sanitized**. Hyphens removed, lowercase, max 4 tags. No action needed.
 

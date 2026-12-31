@@ -15,7 +15,7 @@ keyed by canonical_url (stable). Dry-run by default; apply=True publishes.
 from __future__ import annotations
 
 from copy import deepcopy
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -148,6 +148,7 @@ class CampaignRunSummary:
     pending: int = 0          # dry-run: cells that would publish
     applied: bool = False
     error: str | None = None
+    problems: list[str] = field(default_factory=list)  # dry-run: rewrites that would fail
 
 
 @dataclass(frozen=True)
@@ -207,7 +208,13 @@ def run_campaign(
         return CampaignRunSummary(name=name, error=f"Campaign not found: {name}")
 
     from .publication_receipts import UnreadableReceipt
-    from .publishing import PublishRequest, RewriteOptions, execute_or_recover, publish_and_record
+    from .publishing import (
+        PublishRequest,
+        RewriteOptions,
+        execute_or_recover,
+        preview_rewrite,
+        publish_and_record,
+    )
 
     summary = CampaignRunSummary(name=name, applied=apply)
     attempted = 0  # real publish attempts this run (for max_cells)
@@ -245,6 +252,15 @@ def run_campaign(
 
             if not apply:
                 summary.pending += 1
+                if rewrite and file:
+                    problem = (
+                        prepared.plans[index, platform].error if prepared is not None
+                        else preview_rewrite(PublishRequest(
+                            Path(file), platform, rewrite=RewriteOptions(content=rewrite)))
+                    )
+                    if problem:
+                        title = post.get("title") or file
+                        summary.problems.append(f"{title} → {platform}: {problem}")
                 continue
 
             if prepared is not None:

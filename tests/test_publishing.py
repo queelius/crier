@@ -1,6 +1,8 @@
+import json
 from unittest.mock import MagicMock, patch
 
 import pytest
+from click.testing import CliRunner
 
 from crier.platforms.base import Article, PublishResult
 from crier.publishing import PublishOutcome, prepare_publish, publish_one
@@ -435,3 +437,32 @@ def test_execute_or_recover_without_receipt_publishes(recording_platform, tmp_pa
     outcome = execute_or_recover(prepare_request(PublishRequest(md, 'test_platform')))
     assert outcome.success and outcome.recovered is False
     assert len(recording_platform.articles) == 1
+
+
+@pytest.mark.parametrize("excess", [0, 1], ids=["just-fits", "one-too-many"])
+def test_every_preview_counts_the_link_of_a_supplied_rewrite(
+    excess, tmp_registry, mock_env_api_key
+):
+    """A rewrite can fit by itself and still be refused once its link is added."""
+    from crier.campaign import run_campaign, save_manifest
+    from crier.cli import cli
+    from crier.mcp_server import crier_publish
+
+    link = "https://example.com/post/some-article/"
+    md = tmp_registry / "post.md"
+    md.write_text(f"---\ntitle: Post\ncanonical_url: {link}\n---\n" + "Long. " * 100)
+    mock_env_api_key("bluesky", "h.example:pw")
+    rewrite = "x" * (300 - len("\n\n" + link) + excess)
+
+    cell = {"status": "pending", "rewrite": rewrite}
+    save_manifest("c", {"posts": [{"file": str(md), "title": "Post", "targets": {"bluesky": cell}}]})
+    scheduled = CliRunner().invoke(cli, [
+        "publish", str(md), "--to", "bluesky", "--rewrite", rewrite,
+        "--schedule", "tomorrow 9am", "--dry-run", "--no-check", "--json",
+    ])
+    refused = {
+        "campaign": bool(run_campaign("c").problems),
+        "schedule": "bluesky" in json.loads(scheduled.output).get("problems", {}),
+        "mcp": "error" in crier_publish(str(md), "bluesky", dry_run=True, rewrite_content=rewrite),
+    }
+    assert refused == dict.fromkeys(refused, bool(excess))

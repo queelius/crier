@@ -40,6 +40,7 @@ def auto_rewrite_for_platform(
     max_len: int,
     llm_provider,
     *,
+    link_room: int = 0,
     retry_count: int = 0,
     truncate_fallback: bool = False,
     silent: bool = False,
@@ -50,8 +51,10 @@ def auto_rewrite_for_platform(
     Args:
         article: The source article to rewrite.
         platform_name: Target platform name (e.g., "bluesky").
-        max_len: Maximum character length for the platform.
+        max_len: Maximum character length to ask the LLM for.
         llm_provider: Configured LLM provider instance.
+        link_room: Characters that max_len holds back for the canonical URL.
+            Text that already contains the URL may use them.
         retry_count: Number of retries if output exceeds limit.
         truncate_fallback: If True, truncate at sentence boundary
             when all retries are exhausted.
@@ -64,6 +67,10 @@ def auto_rewrite_for_platform(
         or error message.
     """
     from .llm import LLMProviderError
+
+    def allowed(text: str) -> int:
+        has_link = article.canonical_url and article.canonical_url in text
+        return max_len + (link_room if has_link else 0)
 
     if not silent and console:
         console.print(
@@ -103,7 +110,7 @@ def auto_rewrite_for_platform(
 
             last_length = len(rewrite_result.text)
 
-            if last_length <= max_len:
+            if last_length <= allowed(rewrite_result.text):
                 break
 
             prev_text = rewrite_result.text
@@ -111,7 +118,7 @@ def auto_rewrite_for_platform(
         # Check final result
         final_text = rewrite_result.text
 
-        if len(final_text) <= max_len:
+        if len(final_text) <= allowed(final_text):
             pct = len(final_text) * 100 // max_len
             if not silent and console:
                 console.print(

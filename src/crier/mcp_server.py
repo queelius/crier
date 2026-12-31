@@ -1044,11 +1044,14 @@ def crier_campaign_run(name: str, confirmation_token: str | None = None) -> dict
             "pending": summary.pending,
             "needs_rewrite": summary.needs_rewrite,
             "skipped": summary.skipped,
+            "problems": summary.problems,
         },
         "confirmation_token": token,
         "message": (
             f"Call again with confirmation_token to publish {summary.pending} "
             f"pending cell(s) for campaign '{name}'."
+            + (f" {len(summary.problems)} would fail; see preview.problems."
+               if summary.problems else "")
         ),
     }
 

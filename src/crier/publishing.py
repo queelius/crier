@@ -165,6 +165,25 @@ class PublishOutcome:
         return self.result.compose_url if isinstance(self.result, PublishResult) else None
 
 
+def rewrite_problem(article: Article, adapter: Platform) -> str | None:
+    """Why this rewritten article is too long to post, counting the link, or None."""
+    limit = adapter.max_content_length
+    length = adapter.rewrite_length(article)
+    if not limit or length <= limit:
+        return None
+    link = length - len(article.body)
+    detail = f"{len(article.body)} chars plus {link} for the link" if link else f"{length} chars"
+    return f"Rewrite content too long: {detail} (limit: {limit})"
+
+
+def preview_rewrite(request: PublishRequest) -> str | None:
+    """Why a request with a supplied rewrite would fail before posting, or None.
+
+    For previews of work that runs later, such as scheduled posts.
+    """
+    return prepare_request(request).error if request.rewrite.content else None
+
+
 def prepare_request(
     request: PublishRequest,
     *,
@@ -228,13 +247,15 @@ def prepare_request(
             if provider is None:
                 plan.error = "auto_rewrite requested but no LLM is configured or provider available"
                 return plan
-            max_len = plan.adapter.rewrite_max_length(article)
-            if max_len and len(article.body) > max_len:
+            limit = plan.adapter.max_content_length
+            if limit and len(article.body) > limit:
+                max_len = plan.adapter.rewrite_max_length(article)
                 rw = auto_rewrite_for_platform(
                     article,
                     request.platform,
                     max_len,
                     provider,
+                    link_room=limit - max_len,
                     retry_count=(
                         rewrite.retry_count
                         if rewrite.retry_count is not None
@@ -258,18 +279,6 @@ def prepare_request(
                     plan.rewrite_author = f"llm:{provider.model}"
         if not plan.rewritten:
             plan.rewrite_author = None
-        if (
-            rewrite.content
-            and not request.thread.enabled
-            and not rewrite.auto
-            and plan.adapter.max_content_length
-            and len(plan.article.body) > plan.adapter.max_content_length
-        ):
-            plan.error = (
-                f"Rewrite content too long: {len(plan.article.body)} chars "
-                f"(limit: {plan.adapter.max_content_length})"
-            )
-            return plan
         if request.thread.enabled:
             from .threading import split_into_thread
 
@@ -279,6 +288,9 @@ def prepare_request(
                 style=request.thread.style.value,
                 max_posts=plan.adapter.thread_max_posts,
             )
+        is_thread = bool(plan.thread_posts and len(plan.thread_posts) > 1)
+        if rewrite.content and not is_thread and not rewrite.auto:
+            plan.error = rewrite_problem(plan.article, plan.adapter)
     except Exception as exc:  # noqa: BLE001 — isolate adapter and recording failures
         plan.error = str(exc)
     return plan
