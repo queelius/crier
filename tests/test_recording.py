@@ -137,6 +137,17 @@ def test_file_used_again_for_a_new_article_is_sent(recording_platform, tmp_regis
         assert unsent(post) == []
 
 
+def test_audit_sends_no_post_without_a_real_title(recording_platform, tmp_registry):
+    """``title: no`` is false in YAML, not the word "False"; a year is a title."""
+    for i, title in enumerate(("no", "0", "[]", "1984")):
+        write_post(tmp_registry, f"{i}.md", f"title: {title}\ncanonical_url: https://e.com/{i}")
+    result = CliRunner().invoke(
+        cli, ["audit", str(tmp_registry / "content"), "--to", PLATFORM, "--publish", "--yes"]
+    )
+    assert result.exit_code == 0, result.output
+    assert [article.title for article in recording_platform.articles] == ["1984"]
+
+
 def test_registry_without_ids_from_an_earlier_version_is_repaired(tmp_registry):
     """Only the address shows that a post without an id went out.
 

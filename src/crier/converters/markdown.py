@@ -80,8 +80,13 @@ def _read(path: str | Path) -> str:
 
 
 def _as_text(value: Any) -> str | None:
-    """YAML reads an unquoted ``title: 1984`` or ``2026-01-02`` as a number or date."""
-    return None if value is None else str(value)
+    """YAML reads an unquoted ``title: 1984`` or ``2026-01-02`` as a number or date.
+
+    A value that counts as false, such as ``no``, ``0`` or ``[]``, is no text.
+    """
+    if value is None:
+        return None
+    return str(value) if value else ""
 
 
 def hugo_page_url(path: Path, base_url: str | None) -> tuple[str | None, str | None]:
