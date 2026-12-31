@@ -263,18 +263,16 @@ If your Hugo site uses `[permalinks]`, several languages, or other URL settings,
 Hugo give the addresses:
 
 ```bash
-crier config set hugo_permalinks true   # needs site_root, site_base_url and Hugo
+crier config set hugo_permalinks true   # needs site_root, site_base_url, content_paths and Hugo
 ```
 
 Crier then runs `hugo list all` in `site_root`. If Hugo is not installed or does not
-know a page, Crier says so, and the page has no address until you fix this or set
-`canonical_url`. `crier audit` skips it.
+know a page, Crier names the page and falls back to the path.
 
-A post's address is how Crier knows that it was published. Posts sent before you turned
-this on are still recognized. Any other change of address makes a post look new to
-`crier audit`: a different `canonical_url` or `site_base_url`, or turning this off again.
-Run the audit without `--publish` after such a change. A post without an address is
-recognized by its file and title.
+This only changes the links in new posts. Crier recognizes a published post by its
+`canonical_url`, or by `site_base_url` plus `url`, `slug` or the path, whatever Hugo says.
+A post without either is recognized by its file and title. If you change one of these,
+`crier audit` takes the post for a new one, so look at its list before you use `--publish`.
 
 ### Repeated titles
 
