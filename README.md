@@ -246,9 +246,26 @@ Your content here...
 ```
 
 Date and tag filters support both front matter formats. When `site_base_url` is
-configured, Crier resolves relative links and images against the article's
-canonical URL, including an explicitly supplied `canonical_url`. Root-relative
-links use the site's origin. Markdown references and HTML `href`/`src` attributes
+configured, Crier resolves relative links and images against the local source
+page URL. `canonical_url` is attribution metadata: an external canonical URL
+does not relocate local assets. Without a known content root, relative assets
+resolve against `site_base_url`. Root-relative links use the site's origin.
+
+For Hugo projects, Crier runs `hugo list all` and reads its CSV source/permalink
+map, including permalink patterns, case handling, section slugs, and languages.
+The configured `site_base_url` overrides Hugo's base URL for this lookup. Hugo
+must be installed and able to load the project's configuration and modules.
+Bulk operations (discovery, audit, search, checks, campaigns, and feeds) share
+one source/permalink snapshot per project and base URL for the duration of the
+operation. Nested services reuse that snapshot. It is discarded on exit, so the
+next operation reads current sources and configuration. Standalone article
+parsing also reads afresh; there is no persistent process-wide route cache.
+If Hugo fails or a source has no unique permalink, Crier emits a warning and
+uses approximate directory/bundle, `slug`, and `url` conventions. Check warned
+URLs before publishing: fallback cannot reproduce site routing rules. Non-Hugo
+content uses these basic conventions directly.
+
+Markdown references and HTML `href`/`src` attributes
 are supported; code examples and surrounding formatting are preserved.
 
 ## Commands

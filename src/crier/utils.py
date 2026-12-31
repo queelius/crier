@@ -8,6 +8,8 @@ import re
 from datetime import datetime, timedelta
 from pathlib import Path
 
+from ._urls import url_resolution_snapshot
+
 
 def truncate_at_sentence(text: str, max_chars: int) -> str:
     """Truncate text at sentence boundary, ensuring it fits within max_chars.
@@ -187,6 +189,7 @@ def get_content_tags(file_path: Path) -> list[str]:
         return []
 
 
+@url_resolution_snapshot()
 def find_content_files(explicit_path: str | None = None) -> list[Path]:
     """Find content files to process.
 

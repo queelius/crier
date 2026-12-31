@@ -4,6 +4,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Iterable
 
+from ._urls import url_resolution_snapshot
 from .converters import parse_markdown_file
 from .registry import is_archived, is_published
 
@@ -46,6 +47,7 @@ class AuditReport:
         )
 
 
+@url_resolution_snapshot()
 def exclude_archived(files: Iterable[str | Path]) -> list[Path]:
     """Keep discoverable files when archive status cannot be established."""
     selected = []
@@ -61,6 +63,7 @@ def exclude_archived(files: Iterable[str | Path]) -> list[Path]:
     return selected
 
 
+@url_resolution_snapshot()
 def audit_content(files: Iterable[str | Path], platforms: Iterable[str]) -> AuditReport:
     """Build a published/missing matrix without changing registry state."""
     targets = tuple(platforms)

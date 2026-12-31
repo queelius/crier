@@ -96,7 +96,11 @@ def _html_values(fragment: str) -> Iterator[tuple[int, int, str]]:
 
 
 def resolve_relative_links(body: str, base_url: str, page_url: str | None = None) -> str:
-    """Resolve actual link/image destinations, references, and HTML href/src."""
+    """Resolve actual link/image destinations, references, and HTML href/src.
+
+    ``page_url`` is the local source page URL, not external canonical attribution.
+    Without it, relative destinations resolve against the site base URL.
+    """
     if not base_url:
         return body
     text, positions = _normalize(body)

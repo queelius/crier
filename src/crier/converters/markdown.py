@@ -72,7 +72,8 @@ def parse_markdown_file(
     """Parse a markdown file into an Article.
 
     Extracts front matter and body content. If canonical_url is not in front matter
-    and site_base_url is configured, infers it from the file path using Hugo conventions.
+    and site_base_url is configured, infers it from the local source page URL.
+    Local links always use that source URL, independently of canonical attribution.
 
     Args:
         path: Path to the markdown file
@@ -97,8 +98,9 @@ def parse_markdown_file(
     if content_root is not None:
         content_root = Path(content_root)
 
-    # Infer canonical_url if not present and we have config
-    if not canonical_url:
+    # Resolve the local page independently of external canonical attribution.
+    page_url = None
+    if base_url:
         # Get content_root from config if not provided
         if content_root is None:
             content_paths = get_content_paths()
@@ -124,7 +126,9 @@ def parse_markdown_file(
         # is preserved in the URL: content/post/slug/ -> /post/slug/
         if base_url and content_root:
             inference_root = content_root.parent if content_root.name != "content" else content_root
-            canonical_url = infer_canonical_url(path, inference_root, base_url, front_matter)
+            page_url = infer_canonical_url(path, inference_root, base_url, front_matter)
+    if not canonical_url:
+        canonical_url = page_url
 
     # Handle tags as list or comma-separated string
     if isinstance(raw_tags, list):
@@ -138,7 +142,7 @@ def parse_markdown_file(
     # Resolve relative links to absolute URLs using site_base_url
     # This ensures links work correctly when cross-posted to other platforms
     if base_url:
-        body = resolve_relative_links(body, base_url, page_url=canonical_url)
+        body = resolve_relative_links(body, base_url, page_url=page_url)
 
     return Article(
         title=title,

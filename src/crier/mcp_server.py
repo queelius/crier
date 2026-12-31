@@ -44,6 +44,8 @@ from typing import Any
 
 from mcp.server.fastmcp import FastMCP
 
+from ._urls import url_resolution_snapshot
+
 mcp = FastMCP(
     name="crier",
     instructions=(
@@ -214,6 +216,7 @@ def crier_query(
 
 
 @mcp.tool()
+@url_resolution_snapshot()
 def crier_missing(
     platforms: list[str],
     section: str | None = None,
@@ -434,6 +437,7 @@ def crier_sql(query: str) -> dict:
 
 
 @mcp.tool()
+@url_resolution_snapshot()
 def crier_search(
     path: str | None = None,
     tags: list[str] | None = None,
@@ -518,6 +522,7 @@ def crier_search(
 
 
 @mcp.tool()
+@url_resolution_snapshot()
 def crier_check(
     file_path: str,
     platforms: list[str] | None = None,
@@ -953,6 +958,7 @@ def crier_reconcile(
 
 
 @mcp.tool()
+@url_resolution_snapshot()
 def crier_campaign_plan(
     name: str, path: str | None = None, platforms: list[str] | None = None
 ) -> dict:
@@ -996,6 +1002,7 @@ def crier_campaign_plan(
 
 
 @mcp.tool()
+@url_resolution_snapshot()
 def crier_campaign_run(name: str, confirmation_token: str | None = None) -> dict:
     """Run a bulk-publish campaign. Two-step confirmation (this is destructive).
 

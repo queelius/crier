@@ -9,6 +9,7 @@ import click
 from rich.console import Console
 from rich.table import Table
 
+from ._urls import url_resolution_snapshot
 from . import __version__
 from .config import (
     add_content_path,
@@ -2425,6 +2426,7 @@ def llm_test():
               help="Show content with recorded publication failures")
 @click.option("--retry", is_flag=True,
               help="Re-attempt only previously failed publications")
+@url_resolution_snapshot()
 def audit(path: str | None, platform_filter: tuple[str, ...], profile_name: str | None,
           publish: bool, yes: bool, dry_run: bool, only_api: bool, long_form: bool,
           sample: int | None, include_archived: bool,
@@ -3078,6 +3080,7 @@ def audit(path: str | None, platform_filter: tuple[str, ...], profile_name: str 
               help="Suppress non-essential output (for scripting)")
 @click.option("--verbose", "-v", is_flag=True,
               help="Show all tags and descriptions")
+@url_resolution_snapshot()
 def search(
     path: str | None, tag_filter: tuple[str, ...],
     since_date: str | None, until_date: str | None, date_source: str,
@@ -3213,6 +3216,7 @@ def search(
               help="Treat warnings as errors")
 @click.option("--check-links", is_flag=True,
               help="Also check external links (slow)")
+@url_resolution_snapshot()
 def check(files: tuple[str, ...], platform_args: tuple[str, ...], check_all: bool,
           json_output: bool, strict: bool, check_links: bool):
     """Validate content before publishing.
@@ -3917,6 +3921,7 @@ def schedule_cancel(post_id: str, json_output: bool):
               help="Show what would be published without actually publishing")
 @click.option("--json", "json_output", is_flag=True,
               help="Output results as JSON")
+@url_resolution_snapshot()
 def schedule_run(dry_run: bool, json_output: bool):
     """Process due scheduled posts (for cron).
 
@@ -4028,6 +4033,7 @@ def campaign():
 @click.option("--profile", "-p", "profile_name", default=None,
               help="Use a platform profile for the targets.")
 @click.option("--json", "json_output", is_flag=True, help="Output as JSON.")
+@url_resolution_snapshot()
 def campaign_plan(name, path, platform_args, profile_name, json_output):
     """Generate a campaign manifest of missing (post x platform) cells.
 
@@ -4091,6 +4097,7 @@ def campaign_plan(name, path, platform_args, profile_name, json_output):
               help="Publish at most N cells this run (drip pacing). Leaves the "
                    "rest for the next run. Resumable.")
 @click.option("--json", "json_output", is_flag=True, help="Output as JSON.")
+@url_resolution_snapshot()
 def campaign_run(name, apply_changes, max_cells, json_output):
     """Run (or preview) a campaign: publish each pending cell.
 
@@ -5113,6 +5120,7 @@ def mcp(http):
               help="Feed title (default: 'Content Feed')")
 @click.option("--description", default=None,
               help="Feed description")
+@url_resolution_snapshot()
 def feed(path: str | None, output_file: str | None, feed_format: str,
          limit: int, tag_filter: tuple[str, ...], since_date: str | None,
          until_date: str | None, title: str | None, description: str | None):

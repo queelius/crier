@@ -22,6 +22,7 @@ from typing import TYPE_CHECKING
 
 import yaml
 
+from ._urls import url_resolution_snapshot
 from .config import (
     get_api_key,
     get_platform_mode,
@@ -75,6 +76,7 @@ def _default_api_platforms() -> list[str]:
     ]
 
 
+@url_resolution_snapshot()
 def build_plan(name: str, files: list, platforms: list[str]) -> dict:
     """Build a manifest dict: one targets cell per (post, missing-platform).
 
@@ -115,6 +117,7 @@ def build_plan(name: str, files: list, platforms: list[str]) -> dict:
     }
 
 
+@url_resolution_snapshot()
 def plan_campaign(
     name: str,
     *,
@@ -157,6 +160,7 @@ class PreparedCampaign:
     plans: dict[tuple[int, str], PublishPlan]
 
 
+@url_resolution_snapshot()
 def prepare_campaign(name: str) -> PreparedCampaign | None:
     """Capture content/configuration once for MCP preview and confirmation."""
     from .publishing import PublishRequest, RewriteOptions, prepare_request
@@ -176,6 +180,7 @@ def prepare_campaign(name: str) -> PreparedCampaign | None:
     return PreparedCampaign(name, manifest, plans)
 
 
+@url_resolution_snapshot()
 def run_campaign(
     name: str, *, apply: bool = False, max_cells: int | None = None,
     prepared: PreparedCampaign | None = None,

@@ -343,61 +343,24 @@ def infer_canonical_url(
     base_url: str,
     front_matter: dict[str, Any] | None = None,
 ) -> str:
-    """Infer canonical URL from file path using Hugo conventions.
+    """Resolve a local source page URL, using Hugo's actual permalink map.
 
-    Args:
-        file_path: Path to the markdown file (e.g., content/post/2025-01-04-slug/index.md)
-        content_root: Root of content directory (e.g., content/)
-        base_url: Site base URL (e.g., https://metafunctor.com)
-        front_matter: The page's front matter; its ``url`` and ``slug`` keys
-            override the path the same way Hugo's do.
-
-    Returns:
-        Inferred canonical URL (e.g., https://metafunctor.com/post/2025-01-04-slug/)
-
-    Hugo conventions:
-    - content/post/slug/index.md -> /post/slug/
-    - content/papers/name/index.md -> /papers/name/
-    - content/about/_index.md -> /about/
-    - front matter ``url: /x/y/`` -> /x/y/
-    - front matter ``slug: s`` on content/post/2025-01-04-x/index.md -> /post/s/
-      (a section's _index.md keeps its path)
-
-    Site-level ``[permalinks]`` patterns are not modelled.
+    Hugo projects are detected from ancestor configuration. Hugo's CSV listing
+    handles permalink patterns, language prefixes, case, and section routing.
+    If Hugo cannot supply an unambiguous URL, emit a warning and use basic
+    path/bundle conventions. Non-Hugo sources use those conventions directly.
+    Explicit canonical attribution is handled separately by the Markdown parser.
     """
-    front_matter = front_matter or {}
-    explicit_url = front_matter.get("url")
-    if explicit_url:
-        return f"{base_url}/{str(explicit_url).strip('/')}/"
+    from ._urls import fallback_page_url, find_hugo_project, hugo_page_url
 
     file_path = Path(file_path).resolve()
     content_root = Path(content_root).resolve()
-
-    # Get path relative to content root
-    try:
-        rel_path = file_path.relative_to(content_root)
-    except ValueError:
-        # File not under content_root, can't infer
-        return f"{base_url}/{file_path.stem}/"
-
-    # Convert path to URL:
-    # content/post/2025-01-04-slug/index.md -> post/2025-01-04-slug/
-    parts = list(rel_path.parts)
-
-    # Remove index.md or _index.md from end
-    is_section = bool(parts) and parts[-1] == "_index.md"
-    if parts and parts[-1] in ("index.md", "_index.md"):
-        parts = parts[:-1]
-    elif parts and parts[-1].endswith(".md"):
-        # file.md -> file/
-        parts[-1] = parts[-1][:-3]
-
-    slug = front_matter.get("slug")
-    if slug and parts and not is_section:
-        parts[-1] = str(slug).strip("/")
-
-    url_path = "/".join(parts)
-    return f"{base_url}/{url_path}/"
+    project = find_hugo_project(content_root)
+    if project is not None:
+        url = hugo_page_url(file_path, project, base_url)
+        if url is not None:
+            return url
+    return fallback_page_url(file_path, content_root, base_url, front_matter or {})
 
 
 # Default file extensions for content discovery

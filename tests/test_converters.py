@@ -517,13 +517,13 @@ second"""
     assert parsed['description'] == 'first\nsecond'
 
 
-def test_explicit_canonical_still_resolves_bundle_links(tmp_path, monkeypatch):
+def test_explicit_canonical_without_content_root_uses_site_for_assets(tmp_path, monkeypatch):
     config = tmp_path / "config.yaml"
     config.write_text("site_base_url: https://example.com\n")
     monkeypatch.setenv("CRIER_CONFIG", str(config))
     md = tmp_path / "post.md"
     md.write_text('---\ntitle: Post\ncanonical_url: https://example.com/post/\n---\n![chart](chart.svg)')
-    assert parse_markdown_file(md).body == '![chart](https://example.com/post/chart.svg)'
+    assert parse_markdown_file(md).body == '![chart](https://example.com/chart.svg)'
 
 
 def test_content_root_accepts_documented_string_path(tmp_path):

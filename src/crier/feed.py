@@ -6,11 +6,13 @@ from typing import Any
 
 from feedgen.feed import FeedGenerator
 
+from ._urls import url_resolution_snapshot
 from .converters import parse_markdown_file
 from .config import get_site_base_url
 from .utils import get_content_date, get_content_tags, truncate_at_sentence
 
 
+@url_resolution_snapshot()
 def generate_feed(
     files: list[Path],
     format: str = "rss",
@@ -95,6 +97,7 @@ def generate_feed(
         return fg.rss_str(pretty=True).decode("utf-8")
 
 
+@url_resolution_snapshot()
 def _collect_items(
     files: list[Path],
     site_url: str,
